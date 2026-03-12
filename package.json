@@ -1,0 +1,83 @@
+{
+  "name": "textile-pos",
+  "version": "1.0.0",
+  "description": "Professional Point of Sale system for textile and tailoring businesses",
+  "main": "public/electron.cjs",
+  "type": "module",
+  "homepage": "./",
+  "author": "EagleStyle",
+  "license": "MIT",
+  "scripts": {
+    "dev": "concurrently \"npm run backend\" \"npm run frontend\"",
+    "backend": "node backend/server.js",
+    "frontend": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "setup-db": "node backend/database.js",
+    "electron-dev": "concurrently \"npm run backend\" \"npm run frontend\" \"wait-on http://localhost:3000 && electron .\"",
+    "electron-only": "electron .",
+    "electron-build": "npm run build && electron-builder",
+    "electron-build-win": "npm run build && electron-builder --win",
+    "lint": "eslint src/",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "axios": "^1.6.2",
+    "body-parser": "^1.20.2",
+    "cors": "^2.8.5",
+    "date-fns": "^2.30.0",
+    "dotenv": "^16.3.1",
+    "express": "^4.18.2",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^2.5.1",
+    "lucide-react": "^0.292.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.21.0",
+    "recharts": "^2.10.3",
+    "sql.js": "^1.10.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.2.1",
+    "autoprefixer": "^10.4.16",
+    "concurrently": "^8.2.2",
+    "electron": "^41.0.0",
+    "electron-builder": "^24.6.4",
+    "postcss": "^8.4.31",
+    "tailwindcss": "^3.4.0",
+    "vite": "^5.0.8",
+    "wait-on": "^7.1.0"
+  },
+  "build": {
+    "appId": "com.textilepos.app",
+    "productName": "Textile POS",
+    "directories": {
+      "buildResources": "assets",
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "node_modules/**/*",
+      "package.json",
+      "public/electron.cjs",
+      "public/preload.cjs",
+      "backend/**/*",
+      "database/schema.sql",
+      "database/seed.sql"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "${productName}-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Textile POS"
+    }
+  }
+}
