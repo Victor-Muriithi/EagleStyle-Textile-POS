@@ -1,0 +1,29 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "Full Dev (Backend + Frontend)",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "Backend only",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "backend"],
+      "port": 8765
+    },
+    {
+      "name": "Frontend only",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "frontend"],
+      "port": 3000
+    },
+    {
+      "name": "Electron Dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "electron-dev"],
+      "port": 3000
+    }
+  ]
+}
