@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(head:*)",
+      "Bash(curl -s http://localhost:5000/api/products 2>/dev/null | python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'Products count: {len\\(d\\)}'\\); [print\\(f'  {p[\\\\\"name\\\\\"]} - Rs.{p[\\\\\"price\\\\\"]}'\\) for p in d[:5]]\" 2>/dev/null)",
+      "Bash(curl:*)",
+      "Bash(tail:*)",
+      "Bash(cd:*)",
+      "Bash(netstat:*)",
+      "Bash(taskkill:*)",
+      "Bash(cmd:*)",
+      "Bash(powershell:*)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS status)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS diff --stat HEAD)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS log --oneline -3)",
+      "Read(//d/Code/EagleStyle-Textile-POS/src/utils/**)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS status --porcelain)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS stash list)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS show HEAD:src/utils/formatter.js)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS show HEAD:src/components/CustomersView.jsx)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS show HEAD:backend/routes/customers.js)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS remote -v)",
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS log --oneline)"
+    ]
+  }
+}
