@@ -73,6 +73,30 @@ function runMigrations(database) {
     // Column already exists — ignore
   }
 
+  // Add unit to products
+  try {
+    database.run("ALTER TABLE products ADD COLUMN unit TEXT DEFAULT 'pcs'");
+    console.log('✅ Migration: added unit to products');
+  } catch {
+    // Column already exists — ignore
+  }
+
+  // Add size to products
+  try {
+    database.run("ALTER TABLE products ADD COLUMN size TEXT");
+    console.log('✅ Migration: added size to products');
+  } catch {
+    // Column already exists — ignore
+  }
+
+  // Add payment_reference to transactions
+  try {
+    database.run('ALTER TABLE transactions ADD COLUMN payment_reference TEXT');
+    console.log('✅ Migration: added payment_reference to transactions');
+  } catch {
+    // Column already exists — ignore
+  }
+
   // Seed default admin user if no users exist
   const userCount = database.exec('SELECT COUNT(*) as c FROM users');
   const count = userCount[0]?.values[0]?.[0] || 0;

@@ -2,8 +2,9 @@ import React, { useState, useEffect } from 'react';
 import {
   Search, Eye, X, Download, Printer, RefreshCw, Receipt,
   CreditCard, Banknote, Smartphone, ChevronDown, ChevronUp,
+  Clock, CheckCircle, User,
 } from 'lucide-react';
-import { getTransactions, getTransaction } from '../utils/api';
+import { getTransactions, getTransaction, updateTransaction } from '../utils/api';
 import { formatCurrency, formatDateTime } from '../utils/formatter';
 import { downloadReceipt, printReceipt } from '../utils/pdf';
 
@@ -20,11 +21,13 @@ export default function TransactionHistory() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('All');
+  const [statusFilter, setStatusFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
+  const [markingPaid, setMarkingPaid] = useState(null);
 
   useEffect(() => {
     loadTransactions();
@@ -32,7 +35,7 @@ export default function TransactionHistory() {
 
   useEffect(() => {
     applyFilters();
-  }, [transactions, search, paymentFilter, dateFrom, dateTo]);
+  }, [transactions, search, paymentFilter, statusFilter, dateFrom, dateTo]);
 
   const loadTransactions = async () => {
     setLoading(true);
@@ -53,11 +56,16 @@ export default function TransactionHistory() {
       list = list.filter(
         (t) =>
           t.transaction_number.toLowerCase().includes(q) ||
-          t.payment_method?.toLowerCase().includes(q)
+          t.payment_method?.toLowerCase().includes(q) ||
+          t.customer_name?.toLowerCase().includes(q) ||
+          t.payment_reference?.toLowerCase().includes(q)
       );
     }
     if (paymentFilter !== 'All') {
       list = list.filter((t) => t.payment_method === paymentFilter);
+    }
+    if (statusFilter !== 'All') {
+      list = list.filter((t) => (t.status || 'completed') === statusFilter);
     }
     if (dateFrom) {
       list = list.filter((t) => t.transaction_date.slice(0, 10) >= dateFrom);
@@ -66,6 +74,18 @@ export default function TransactionHistory() {
       list = list.filter((t) => t.transaction_date.slice(0, 10) <= dateTo);
     }
     setFiltered(list);
+  };
+
+  const handleMarkPaid = async (txn) => {
+    setMarkingPaid(txn.id);
+    try {
+      await updateTransaction(txn.id, { status: 'completed' });
+      setTransactions(prev => prev.map(t => t.id === txn.id ? { ...t, status: 'completed' } : t));
+    } catch (err) {
+      console.error('Failed to mark as paid:', err);
+    } finally {
+      setMarkingPaid(null);
+    }
   };
 
   const handleViewDetail = async (txn) => {
@@ -112,6 +132,23 @@ export default function TransactionHistory() {
                 }`}
               >
                 {m}
+              </button>
+            ))}
+          </div>
+
+          {/* Status filter */}
+          <div className="flex gap-1.5">
+            {['All', 'completed', 'pending'].map((s) => (
+              <button
+                key={s}
+                onClick={() => setStatusFilter(s)}
+                className={`px-3 py-2 rounded-lg text-xs font-medium transition-all capitalize ${
+                  statusFilter === s
+                    ? s === 'pending' ? 'bg-amber-500 text-white' : 'bg-primary-600 text-white'
+                    : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+                }`}
+              >
+                {s === 'All' ? 'All Status' : s}
               </button>
             ))}
           </div>
@@ -182,10 +219,10 @@ export default function TransactionHistory() {
             <thead className="bg-neutral-50 border-b border-neutral-200 sticky top-0 z-10">
               <tr>
                 <th className="text-left px-6 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Receipt #</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Customer</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Date & Time</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Payment</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Subtotal</th>
-                <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Tax</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Status</th>
                 <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Total</th>
                 <th className="text-center px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Actions</th>
               </tr>
@@ -197,30 +234,62 @@ export default function TransactionHistory() {
                 const isExpanded = expandedId === txn.id;
                 return (
                   <React.Fragment key={txn.id}>
-                    <tr className="bg-white hover:bg-neutral-50 transition-colors">
+                    <tr className={`bg-white hover:bg-neutral-50 transition-colors ${txn.status === 'pending' ? 'border-l-2 border-l-amber-400' : ''}`}>
                       <td className="px-6 py-3 font-mono text-xs text-neutral-700 font-medium">
                         {txn.transaction_number}
                       </td>
-                      <td className="px-4 py-3 text-neutral-500 whitespace-nowrap">
+                      <td className="px-4 py-3">
+                        {txn.customer_name ? (
+                          <span className="flex items-center gap-1.5 text-sm text-neutral-700">
+                            <User className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+                            {txn.customer_name}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-neutral-300">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-neutral-500 whitespace-nowrap text-xs">
                         {formatDateTime(txn.transaction_date)}
                       </td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${colorClass}`}>
-                          <Icon className="w-3 h-3" />
-                          {txn.payment_method}
-                        </span>
+                        <div className="space-y-1">
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${colorClass}`}>
+                            <Icon className="w-3 h-3" />
+                            {txn.payment_method}
+                          </span>
+                          {txn.payment_reference && (
+                            <p className="text-xs text-neutral-400 font-mono pl-1">{txn.payment_reference}</p>
+                          )}
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-right text-neutral-600">
-                        {formatCurrency(txn.subtotal)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-neutral-400 text-xs">
-                        {formatCurrency(txn.tax_amount)}
+                      <td className="px-4 py-3">
+                        {(txn.status || 'completed') === 'pending' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                            <Clock className="w-3 h-3" />
+                            Pending
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-secondary-500/10 text-secondary-600">
+                            <CheckCircle className="w-3 h-3" />
+                            Paid
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-neutral-800">
                         {formatCurrency(txn.total)}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-center gap-1.5">
+                          {(txn.status || 'completed') === 'pending' && (
+                            <button
+                              onClick={() => handleMarkPaid(txn)}
+                              disabled={markingPaid === txn.id}
+                              className="px-2 py-1 rounded-lg text-xs font-medium bg-secondary-500 text-white hover:bg-secondary-600 disabled:opacity-60 transition-all"
+                              title="Mark as paid"
+                            >
+                              {markingPaid === txn.id ? '...' : 'Mark Paid'}
+                            </button>
+                          )}
                           <button
                             onClick={() => {
                               setExpandedId(isExpanded ? null : txn.id);
@@ -243,7 +312,7 @@ export default function TransactionHistory() {
                     </tr>
                     {isExpanded && (
                       <tr className="bg-neutral-50">
-                        <td colSpan={7} className="px-6 py-3">
+                        <td colSpan={8} className="px-6 py-3">
                           {detailLoading ? (
                             <div className="flex items-center gap-2 text-sm text-neutral-400">
                               <div className="animate-spin w-4 h-4 border-2 border-primary-600 border-t-transparent rounded-full" />
@@ -306,23 +375,34 @@ function ReceiptDetailModal({ txn, onClose }) {
               {txn.items?.map((item, i) => (
                 <div key={i} className="flex justify-between text-xs">
                   <span className="text-neutral-600">{item.product_name} × {item.quantity}</span>
-                  <span className="text-neutral-800">₹{Number(item.line_total).toFixed(2)}</span>
+                  <span className="text-neutral-800">{formatCurrency(item.line_total)}</span>
                 </div>
               ))}
             </div>
             <div className="border-t border-neutral-300 mt-3 pt-3">
               <div className="flex justify-between text-xs text-neutral-500">
-                <span>Subtotal</span><span>₹{Number(txn.subtotal).toFixed(2)}</span>
+                <span>Subtotal</span><span>{formatCurrency(txn.subtotal)}</span>
               </div>
-              <div className="flex justify-between text-xs text-neutral-500">
-                <span>Tax (8%)</span><span>₹{Number(txn.tax_amount).toFixed(2)}</span>
-              </div>
+              {Number(txn.tax_amount) > 0 && (
+                <div className="flex justify-between text-xs text-neutral-500">
+                  <span>VAT</span><span>{formatCurrency(txn.tax_amount)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm font-bold text-neutral-800 mt-2">
-                <span>TOTAL</span><span>₹{Number(txn.total).toFixed(2)}</span>
+                <span>TOTAL</span><span>{formatCurrency(txn.total)}</span>
               </div>
             </div>
             <div className="border-t border-neutral-300 mt-3 pt-3 text-center">
               <p className="text-xs text-neutral-500">Payment: {txn.payment_method}</p>
+              {txn.payment_reference && (
+                <p className="text-xs text-neutral-400 mt-0.5">Ref: {txn.payment_reference}</p>
+              )}
+              {txn.customer_name && (
+                <p className="text-xs text-neutral-400 mt-0.5">Customer: {txn.customer_name}</p>
+              )}
+              {(txn.status || 'completed') === 'pending' && (
+                <p className="text-xs font-semibold text-amber-600 mt-1">⚠ PAYMENT PENDING</p>
+              )}
               <p className="text-xs text-neutral-400 mt-1">Thank you for your purchase!</p>
             </div>
           </div>

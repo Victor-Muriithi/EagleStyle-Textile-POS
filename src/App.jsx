@@ -8,6 +8,7 @@ import InventoryView from './components/InventoryView';
 import SettingsView from './components/SettingsView';
 import LoginView from './components/LoginView';
 import CustomersView from './components/CustomersView';
+import HRView from './components/HRView';
 
 const viewTitles = {
   dashboard: 'Reports & Analytics',
@@ -15,6 +16,7 @@ const viewTitles = {
   transactions: 'Transaction History',
   customers: 'Customers',
   inventory: 'Inventory Management',
+  hr: 'HR — Employee Management',
   settings: 'Settings',
 };
 
@@ -53,6 +55,7 @@ export default function App() {
       case 'transactions': return <TransactionHistory />;
       case 'customers':    return <CustomersView currentUser={currentUser} />;
       case 'inventory':    return <InventoryView currentUser={currentUser} />;
+      case 'hr':           return currentUser?.role === 'admin' ? <HRView currentUser={currentUser} /> : <Dashboard />;
       case 'settings':     return <SettingsView currentUser={currentUser} onLogout={handleLogout} />;
       default:             return <Dashboard />;
     }

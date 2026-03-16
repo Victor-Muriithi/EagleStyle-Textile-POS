@@ -22,21 +22,30 @@ function queryOne(db, sql, params = []) {
 // POST /api/transactions - Create new transaction
 router.post('/', async (req, res) => {
   try {
-    const { items, payment_method, customer_name, performed_by } = req.body;
+    const {
+      items, payment_method, customer_name, performed_by,
+      status, payment_reference,
+      subtotal: frontendSubtotal, tax_amount: frontendTax, total: frontendTotal,
+    } = req.body;
     if (!items || items.length === 0) {
       return res.status(400).json({ error: 'Items required' });
     }
 
     const db = await getDb();
-    const TAX_RATE = 0.08;
 
-    // Calculate totals
-    let subtotal = 0;
-    for (const item of items) {
-      subtotal += item.unit_price * item.quantity;
+    // Use frontend-calculated totals if provided, otherwise calculate at 8%
+    let subtotal, tax_amount, total;
+    if (frontendSubtotal !== undefined && frontendTotal !== undefined) {
+      subtotal = frontendSubtotal;
+      tax_amount = frontendTax || 0;
+      total = frontendTotal;
+    } else {
+      const TAX_RATE = 0.08;
+      subtotal = 0;
+      for (const item of items) subtotal += item.unit_price * item.quantity;
+      tax_amount = Math.round(subtotal * TAX_RATE * 100) / 100;
+      total = Math.round((subtotal + tax_amount) * 100) / 100;
     }
-    const tax_amount = Math.round(subtotal * TAX_RATE * 100) / 100;
-    const total = Math.round((subtotal + tax_amount) * 100) / 100;
 
     // Generate transaction number
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -47,11 +56,13 @@ router.post('/', async (req, res) => {
     const num = ((countResult?.count || 0) + 1).toString().padStart(4, '0');
     const transaction_number = `TXN-${dateStr}-${num}`;
 
+    const txnStatus = status || 'completed';
+
     // Insert transaction
     db.run(
-      `INSERT INTO transactions (transaction_number, subtotal, tax_amount, total, payment_method, status, customer_name)
-       VALUES (?, ?, ?, ?, ?, 'completed', ?)`,
-      [transaction_number, subtotal, tax_amount, total, payment_method || 'Cash', customer_name || null]
+      `INSERT INTO transactions (transaction_number, subtotal, tax_amount, total, payment_method, payment_reference, status, customer_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [transaction_number, subtotal, tax_amount, total, payment_method || 'Cash', payment_reference || null, txnStatus, customer_name || null]
     );
 
     const txn = queryOne(db, 'SELECT * FROM transactions WHERE rowid = last_insert_rowid()');
@@ -133,6 +144,29 @@ router.get('/:id', async (req, res) => {
   } catch (error) {
     console.error('Error fetching transaction:', error);
     res.status(500).json({ error: 'Failed to fetch transaction' });
+  }
+});
+
+// PATCH /api/transactions/:id - Update status / payment reference
+router.patch('/:id', async (req, res) => {
+  try {
+    const { status, payment_reference } = req.body;
+    const db = await getDb();
+    const txn = queryOne(db, 'SELECT * FROM transactions WHERE id = ?', [Number(req.params.id)]);
+    if (!txn) return res.status(404).json({ error: 'Transaction not found' });
+    db.run(
+      `UPDATE transactions SET
+         status = COALESCE(?, status),
+         payment_reference = COALESCE(?, payment_reference)
+       WHERE id = ?`,
+      [status || null, payment_reference || null, Number(req.params.id)]
+    );
+    saveDb();
+    const updated = queryOne(db, 'SELECT * FROM transactions WHERE id = ?', [Number(req.params.id)]);
+    res.json(updated);
+  } catch (error) {
+    console.error('Error updating transaction:', error);
+    res.status(500).json({ error: 'Failed to update transaction' });
   }
 });
 

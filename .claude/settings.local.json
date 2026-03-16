@@ -20,7 +20,8 @@
       "Bash(git -C /d/Code/EagleStyle-Textile-POS show HEAD:src/components/CustomersView.jsx)",
       "Bash(git -C /d/Code/EagleStyle-Textile-POS show HEAD:backend/routes/customers.js)",
       "Bash(git -C /d/Code/EagleStyle-Textile-POS remote -v)",
-      "Bash(git -C /d/Code/EagleStyle-Textile-POS log --oneline)"
+      "Bash(git -C /d/Code/EagleStyle-Textile-POS log --oneline)",
+      "Bash(ls \"D:\\\\Code\\\\EagleStyle-Textile-POS\\\\.claude\\\\worktrees\\\\\" 2>/dev/null && echo \"exists\" || echo \"not found\")"
     ]
   }
 }

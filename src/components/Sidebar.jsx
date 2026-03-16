@@ -1,16 +1,21 @@
 import React from 'react';
-import { LayoutDashboard, ShoppingCart, ClipboardList, Package, Settings, ChevronLeft, ChevronRight, Users } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, ClipboardList, Package, Settings, ChevronLeft, ChevronRight, Users, UserCog } from 'lucide-react';
 
 const navItems = [
-  { id: 'dashboard',    label: 'Dashboard',    icon: LayoutDashboard },
-  { id: 'pos',          label: 'Sales',        icon: ShoppingCart },
-  { id: 'transactions', label: 'Transactions', icon: ClipboardList },
-  { id: 'customers',    label: 'Customers',    icon: Users },
-  { id: 'inventory',    label: 'Inventory',    icon: Package },
-  { id: 'settings',     label: 'Settings',     icon: Settings },
+  { id: 'dashboard',    label: 'Dashboard',    icon: LayoutDashboard, adminOnly: false },
+  { id: 'pos',          label: 'Sales',        icon: ShoppingCart,    adminOnly: false },
+  { id: 'transactions', label: 'Transactions', icon: ClipboardList,   adminOnly: false },
+  { id: 'customers',    label: 'Customers',    icon: Users,           adminOnly: false },
+  { id: 'inventory',    label: 'Inventory',    icon: Package,         adminOnly: false },
+  { id: 'hr',           label: 'HR',           icon: UserCog,         adminOnly: true  },
+  { id: 'settings',     label: 'Settings',     icon: Settings,        adminOnly: false },
 ];
 
-export default function Sidebar({ activeView, onNavigate, collapsed, onToggle }) {
+export default function Sidebar({ activeView, onNavigate, collapsed, onToggle, currentUser }) {
+  const isAdmin = currentUser?.role === 'admin';
+
+  const visibleItems = navItems.filter(item => !item.adminOnly || isAdmin);
+
   return (
     <aside
       className={`bg-white border-r border-neutral-200 flex flex-col h-full transition-all duration-300 ${
@@ -31,7 +36,7 @@ export default function Sidebar({ activeView, onNavigate, collapsed, onToggle })
 
       {/* Navigation */}
       <nav className="flex-1 py-4 px-2 space-y-0.5" aria-label="Main navigation">
-        {navItems.map((item) => {
+        {visibleItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeView === item.id;
           return (
@@ -46,7 +51,7 @@ export default function Sidebar({ activeView, onNavigate, collapsed, onToggle })
               aria-label={item.label}
               title={collapsed ? item.label : undefined}
             >
-              <Icon className="w-4.5 h-4.5 flex-shrink-0 w-[18px] h-[18px]" />
+              <Icon className="flex-shrink-0 w-[18px] h-[18px]" />
               {!collapsed && <span>{item.label}</span>}
             </button>
           );

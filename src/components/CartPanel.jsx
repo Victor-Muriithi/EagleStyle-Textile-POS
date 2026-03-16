@@ -114,9 +114,21 @@ export default function CartPanel({
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
-                      <span className="w-8 text-center text-sm font-semibold text-neutral-800">
-                        {item.quantity}
-                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        max={item.stock_quantity}
+                        value={item.quantity}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value);
+                          if (!isNaN(val) && val >= 1 && val <= item.stock_quantity) {
+                            onUpdateQuantity(item.id, val);
+                          }
+                        }}
+                        onFocus={(e) => e.target.select()}
+                        className="w-14 text-center text-sm font-semibold text-neutral-800 border border-neutral-300 rounded-md px-1 py-0.5 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                        aria-label="Quantity"
+                      />
                       <button
                         onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
                         disabled={item.quantity >= item.stock_quantity}

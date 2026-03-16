@@ -68,13 +68,13 @@ router.get('/:id', async (req, res) => {
 // POST /api/products - Add product
 router.post('/', async (req, res) => {
   try {
-    const { name, sku, category, subcategory, color, price, stock_quantity } = req.body;
+    const { name, sku, category, subcategory, color, size, price, stock_quantity, unit } = req.body;
     if (!name || price === undefined) return res.status(400).json({ error: 'Name and price are required' });
     const db = await getDb();
     db.run(
-      `INSERT INTO products (name, sku, category, subcategory, color, price, stock_quantity)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [name, sku, category, subcategory, color, price, stock_quantity || 0]
+      `INSERT INTO products (name, sku, category, subcategory, color, size, price, stock_quantity, unit)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [name, sku, category, subcategory, color, size || null, price, stock_quantity || 0, unit || 'pcs']
     );
     saveDb();
     const product = queryOne(db, 'SELECT * FROM products WHERE rowid = last_insert_rowid()');
@@ -88,12 +88,12 @@ router.post('/', async (req, res) => {
 // PUT /api/products/:id - Update product
 router.put('/:id', async (req, res) => {
   try {
-    const { name, sku, category, subcategory, color, price, stock_quantity } = req.body;
+    const { name, sku, category, subcategory, color, size, price, stock_quantity, unit } = req.body;
     const db = await getDb();
     db.run(
-      `UPDATE products SET name = ?, sku = ?, category = ?, subcategory = ?, 
-       color = ?, price = ?, stock_quantity = ? WHERE id = ?`,
-      [name, sku, category, subcategory, color, price, stock_quantity, Number(req.params.id)]
+      `UPDATE products SET name = ?, sku = ?, category = ?, subcategory = ?,
+       color = ?, size = ?, price = ?, stock_quantity = ?, unit = ? WHERE id = ?`,
+      [name, sku, category, subcategory, color, size || null, price, stock_quantity, unit || 'pcs', Number(req.params.id)]
     );
     saveDb();
     const product = queryOne(db, 'SELECT * FROM products WHERE id = ?', [Number(req.params.id)]);

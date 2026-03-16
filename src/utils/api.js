@@ -21,6 +21,7 @@ export const deleteProduct = (id) => api.delete(`/products/${id}`).then(r => r.d
 export const createTransaction = (data) => api.post('/transactions', data).then(r => r.data);
 export const getTransactions = () => api.get('/transactions').then(r => r.data);
 export const getTransaction = (id) => api.get(`/transactions/${id}`).then(r => r.data);
+export const updateTransaction = (id, data) => api.patch(`/transactions/${id}`, data).then(r => r.data);
 
 // Reports
 export const getReportSummary = () => api.get('/reports/summary').then(r => r.data);
