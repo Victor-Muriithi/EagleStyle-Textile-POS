@@ -7,7 +7,8 @@ import {
 import {
   getProducts, createProduct, updateProduct, deleteProduct,
   getVariants, createVariant, updateVariant, deleteVariant, addVariantStock,
-  getStockMovements, createMaterialLot,
+  getStockMovements, createMaterialLot, getMaterialLots,
+  removeVariantStock, deductMaterialLot,
 } from '../utils/api';
 import { formatCurrency } from '../utils/formatter';
 
@@ -80,6 +81,86 @@ export default function InventoryView({ currentUser }) {
   const removeRoll = (idx) => setAsRolls(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev);
   const resetAsRolls = () => { setAsColor(''); setAsColorCode(''); setAsRolls([{ kg: '', meters: '' }]); };
 
+  // Stock Adjustment Modal (per-variant add/remove)
+  const [showAdjModal,  setShowAdjModal]  = useState(false);
+  const [adjProduct,    setAdjProduct]    = useState(null);
+  const [adjVariant,    setAdjVariant]    = useState(null);
+  const [adjMode,       setAdjMode]       = useState('add'); // 'add' | 'remove'
+  const [adjRolls,      setAdjRolls]      = useState([{ kg: '', meters: '' }]);
+  const [adjQty,        setAdjQty]        = useState('');
+  const [adjRemoveM,    setAdjRemoveM]    = useState('');
+  const [adjReason,     setAdjReason]     = useState('');
+  const [adjError,      setAdjError]      = useState('');
+  const [adjSaving,     setAdjSaving]     = useState(false);
+
+  const openAdjModal = (product, variant, mode = 'add') => {
+    setAdjProduct(product);
+    setAdjVariant(variant);
+    setAdjMode(mode);
+    setAdjRolls([{ kg: '', meters: '' }]);
+    setAdjQty('');
+    setAdjRemoveM('');
+    setAdjReason('');
+    setAdjError('');
+    setShowAdjModal(true);
+  };
+
+  const updateAdjRoll = (idx, field, val) => {
+    setAdjRolls(prev => {
+      const next = prev.map((r, i) => i === idx ? { ...r, [field]: val } : r);
+      if (field === 'kg' && val && Number(val) > 0) {
+        next[idx].meters = String(Math.round(Number(val) * FLEECE_RATIO * 10) / 10);
+      }
+      return next;
+    });
+  };
+
+  const handleAdjSubmit = async () => {
+    const isMat = adjProduct?.is_material === 1;
+    setAdjSaving(true); setAdjError('');
+    try {
+      if (adjMode === 'add') {
+        if (isMat) {
+          const validRolls = adjRolls.filter(r => Number(r.meters) > 0);
+          if (!validRolls.length) { setAdjError('Enter meters for at least one roll'); setAdjSaving(false); return; }
+          const pricePerMeter = adjVariant?.price || 0;
+          for (const roll of validRolls) {
+            await createMaterialLot({
+              product_id: adjProduct.id,
+              color: adjVariant.color,
+              length_meters: Number(roll.meters),
+              price_per_meter: pricePerMeter,
+              location: 'shop',
+              ...(roll.kg && Number(roll.kg) > 0 ? { kg_weight: Number(roll.kg) } : {}),
+            });
+          }
+        } else {
+          if (!adjQty || Number(adjQty) <= 0) { setAdjError('Enter a valid quantity'); setAdjSaving(false); return; }
+          await addVariantStock(adjVariant.id, Number(adjQty), adjReason || 'Purchase', currentUser?.username || 'admin');
+        }
+      } else {
+        // remove mode
+        if (isMat) {
+          if (!adjRemoveM || Number(adjRemoveM) <= 0) { setAdjError('Enter meters to remove'); setAdjSaving(false); return; }
+          await deductMaterialLot(adjProduct.id, adjVariant.color, Number(adjRemoveM), adjReason || 'Damage/Loss');
+          // Refresh lots cache
+          getMaterialLots({ product_id: adjProduct.id, status: 'active' }).then(lots => {
+            const colorTotals = {};
+            for (const lot of lots) colorTotals[lot.color] = (colorTotals[lot.color] || 0) + lot.remaining_meters;
+            setMaterialLotsCache(prev => ({ ...prev, [adjProduct.id]: colorTotals }));
+          }).catch(() => {});
+        } else {
+          if (!adjQty || Number(adjQty) <= 0) { setAdjError('Enter a valid quantity'); setAdjSaving(false); return; }
+          await removeVariantStock(adjVariant.id, Number(adjQty), adjReason || 'Damage/Loss', currentUser?.username || 'admin');
+        }
+      }
+      await loadProducts();
+      setShowAdjModal(false);
+    } catch (e) {
+      setAdjError(e.response?.data?.error || 'Failed to adjust stock');
+    } finally { setAdjSaving(false); }
+  };
+
   // Add Item roll helpers
   const updateAiRoll = (idx, field, val) => {
     setAiRolls(prev => {
@@ -97,7 +178,6 @@ export default function InventoryView({ currentUser }) {
   // Edit variant modal
   const [editVariant,  setEditVariant]    = useState(null);
   const [evPrice,      setEvPrice]        = useState('');
-  const [evStock,      setEvStock]        = useState('');
   const [evColor,      setEvColor]        = useState('');
   const [evColorCode,  setEvColorCode]    = useState('');
   const [evSize,       setEvSize]         = useState('');
@@ -107,12 +187,26 @@ export default function InventoryView({ currentUser }) {
   // Delete confirm
   const [deleteConfirm, setDeleteConfirm] = useState(null); // { type: 'product'|'variant', item }
   const [expandedProducts, setExpandedProducts] = useState(new Set());
+  const [materialLotsCache, setMaterialLotsCache] = useState({}); // { [productId]: { [color]: totalMeters } }
 
-  const toggleExpand = (id) => setExpandedProducts(prev => {
-    const next = new Set(prev);
-    next.has(id) ? next.delete(id) : next.add(id);
-    return next;
-  });
+  const toggleExpand = (id) => {
+    setExpandedProducts(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+    // Load material lots when expanding a material product
+    const p = products.find(x => x.id === id);
+    if (p?.is_material && !materialLotsCache[id]) {
+      getMaterialLots({ product_id: id, status: 'active' }).then(lots => {
+        const colorTotals = {};
+        for (const lot of lots) {
+          colorTotals[lot.color] = (colorTotals[lot.color] || 0) + lot.remaining_meters;
+        }
+        setMaterialLotsCache(prev => ({ ...prev, [id]: colorTotals }));
+      }).catch(() => {});
+    }
+  };
 
   // Activity filters
   const [actSearch,     setActSearch]     = useState('');
@@ -234,7 +328,6 @@ export default function InventoryView({ currentUser }) {
   const openEditVariant = (v) => {
     setEditVariant(v);
     setEvPrice(String(v.price));
-    setEvStock(String(v.stock_quantity));
     setEvColor(v.color);
     setEvColorCode(v.color_code || '');
     setEvSize(v.size);
@@ -250,7 +343,6 @@ export default function InventoryView({ currentUser }) {
         color_code: evColorCode || undefined,
         size: evSize,
         price: Number(evPrice),
-        stock_quantity: Number(evStock) || 0,
       });
       await loadProducts();
       setEditVariant(null);
@@ -441,9 +533,13 @@ export default function InventoryView({ currentUser }) {
                                         <td className="px-4 py-2.5 text-neutral-500">{v.size || <span className="text-neutral-300">—</span>}</td>
                                         <td className="px-4 py-2.5 text-right font-semibold text-neutral-700">{formatCurrency(v.price)}</td>
                                         <td className="px-4 py-2.5 text-right">
-                                          {isMat ? (
-                                            <span className="text-neutral-400">lots</span>
-                                          ) : (
+                                          {isMat ? (() => {
+                                            const totals = materialLotsCache[product.id];
+                                            const m = totals?.[v.color];
+                                            return m !== undefined
+                                              ? <span className="font-semibold text-primary-600">{m.toFixed(1)} m</span>
+                                              : <span className="text-neutral-300 italic text-xs">—</span>;
+                                          })() : (
                                             <span className={`font-semibold ${isOut ? 'text-danger-500' : isLow ? 'text-amber-500' : 'text-neutral-700'}`}>
                                               {v.stock_quantity}
                                             </span>
@@ -452,13 +548,22 @@ export default function InventoryView({ currentUser }) {
                                         <td className="px-4 py-2.5 text-neutral-400">{v.unit || product.unit}</td>
                                         {isAdmin && (
                                           <td className="px-4 py-2.5">
-                                            <button
-                                              onClick={() => openEditVariant(v)}
-                                              className="p-1 rounded-lg text-neutral-300 hover:text-primary-600 hover:bg-primary-50 transition-all"
-                                              title="Edit variant"
-                                            >
-                                              <Edit2 className="w-3.5 h-3.5" />
-                                            </button>
+                                            <div className="flex items-center gap-1">
+                                              <button
+                                                onClick={() => openAdjModal(product, v, 'add')}
+                                                className="p-1 rounded-lg text-neutral-300 hover:text-secondary-600 hover:bg-secondary-50 transition-all"
+                                                title="Add / Remove stock"
+                                              >
+                                                <ArrowUpRight className="w-3.5 h-3.5" />
+                                              </button>
+                                              <button
+                                                onClick={() => openEditVariant(v)}
+                                                className="p-1 rounded-lg text-neutral-300 hover:text-primary-600 hover:bg-primary-50 transition-all"
+                                                title="Edit variant"
+                                              >
+                                                <Edit2 className="w-3.5 h-3.5" />
+                                              </button>
+                                            </div>
                                           </td>
                                         )}
                                       </tr>
@@ -915,6 +1020,155 @@ export default function InventoryView({ currentUser }) {
         </div>
       )}
 
+      {/* ── Stock Adjustment Modal ── */}
+      {showAdjModal && adjProduct && adjVariant && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm p-4 pt-8 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mb-8">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200">
+              <div>
+                <h2 className="font-heading font-bold text-lg text-neutral-800">Adjust Stock</h2>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  {adjProduct.name}{adjVariant.color ? ` · ${adjVariant.color}` : ''}{adjVariant.color_code ? ` (${adjVariant.color_code})` : ''}
+                </p>
+              </div>
+              <button onClick={() => setShowAdjModal(false)} className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="px-6 py-5 space-y-4">
+
+              {/* Add / Remove toggle */}
+              <div className="flex gap-2 bg-neutral-100 p-1 rounded-xl">
+                {[['add','Add Stock'],['remove','Remove Stock']].map(([m, label]) => (
+                  <button key={m} type="button" onClick={() => { setAdjMode(m); setAdjError(''); setAdjQty(''); setAdjRemoveM(''); setAdjRolls([{kg:'',meters:''}]); }}
+                    className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-all ${
+                      adjMode === m
+                        ? m === 'add' ? 'bg-white shadow-sm text-secondary-600' : 'bg-white shadow-sm text-danger-500'
+                        : 'text-neutral-400 hover:text-neutral-600'
+                    }`}>{label}</button>
+                ))}
+              </div>
+
+              {/* ADD mode */}
+              {adjMode === 'add' && (() => {
+                const isMat = adjProduct.is_material === 1;
+                const isFl = isMat && adjProduct.name?.toLowerCase().includes('fleece material');
+                if (isMat) {
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
+                        <div />
+                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
+                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">kg{isFl ? '' : ' (opt.)'}</p>
+                        <div />
+                      </div>
+                      <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                        {adjRolls.map((roll, idx) => (
+                          <div key={idx} className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
+                            <span className="text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
+                            <input type="number" min="0" step="0.1" value={roll.meters}
+                              onChange={e => updateAdjRoll(idx, 'meters', e.target.value)}
+                              placeholder="0.0"
+                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                            <input type="number" min="0" step="0.1" value={roll.kg}
+                              onChange={e => updateAdjRoll(idx, 'kg', e.target.value)}
+                              placeholder="0.0"
+                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                            <button type="button" onClick={() => setAdjRolls(prev => prev.length > 1 ? prev.filter((_,i) => i !== idx) : prev)}
+                              className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <button type="button" onClick={() => setAdjRolls(prev => [...prev, { kg: '', meters: '' }])}
+                        className="w-full py-2 border border-dashed border-neutral-300 rounded-xl text-sm font-medium text-neutral-500 hover:border-primary-400 hover:text-primary-600 hover:bg-primary-50 transition-all flex items-center justify-center gap-1.5">
+                        <Plus className="w-3.5 h-3.5" /> Add Roll
+                      </button>
+                      {adjRolls.some(r => Number(r.meters) > 0) && (
+                        <div className="px-3 py-2 bg-secondary-50 border border-secondary-100 rounded-lg text-xs text-secondary-700 flex items-center justify-between">
+                          <span>Total</span>
+                          <span className="font-bold">
+                            {adjRolls.filter(r => Number(r.meters) > 0).length} roll{adjRolls.filter(r => Number(r.meters) > 0).length !== 1 ? 's' : ''} · {adjRolls.reduce((s,r) => s + (Number(r.meters)||0), 0).toFixed(1)} m
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                return (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-600 mb-1.5 block">Quantity</label>
+                      <input type="number" min="0.01" step="0.01" value={adjQty} onChange={e => setAdjQty(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-600 mb-1.5 block">Reason</label>
+                      <select value={adjReason} onChange={e => setAdjReason(e.target.value)}
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                        <option value="">Purchase</option>
+                        <option>Return</option>
+                        <option>Adjustment</option>
+                        <option>Other</option>
+                      </select>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* REMOVE mode */}
+              {adjMode === 'remove' && (() => {
+                const isMat = adjProduct.is_material === 1;
+                return (
+                  <div className="space-y-3">
+                    <div className="px-3 py-2.5 bg-danger-500/5 border border-danger-500/20 rounded-xl text-xs text-danger-600">
+                      Stock will be permanently deducted (FIFO for materials).
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-600 mb-1.5 block">
+                          {isMat ? 'Meters to Remove' : 'Quantity to Remove'}
+                        </label>
+                        <input type="number" min="0.01" step="0.01"
+                          value={isMat ? adjRemoveM : adjQty}
+                          onChange={e => isMat ? setAdjRemoveM(e.target.value) : setAdjQty(e.target.value)}
+                          placeholder="0"
+                          className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-danger-500/20 focus:border-danger-500" />
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-600 mb-1.5 block">Reason</label>
+                        <select value={adjReason} onChange={e => setAdjReason(e.target.value)}
+                          className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-danger-500/20 focus:border-danger-500">
+                          <option value="">Damage</option>
+                          <option>Loss</option>
+                          <option>Expired</option>
+                          <option>Correction</option>
+                          <option>Other</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {adjError && <p className="text-sm text-danger-500">{adjError}</p>}
+              <div className="flex gap-2 pt-1">
+                <button onClick={() => setShowAdjModal(false)}
+                  className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50">Cancel</button>
+                <button onClick={handleAdjSubmit} disabled={adjSaving}
+                  className={`flex-1 py-2.5 font-semibold rounded-xl disabled:opacity-60 transition-all text-white ${
+                    adjMode === 'add' ? 'bg-secondary-500 hover:bg-secondary-600' : 'bg-danger-500 hover:bg-danger-600'
+                  }`}>
+                  {adjSaving ? 'Saving...' : adjMode === 'add' ? 'Add Stock' : 'Remove Stock'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Edit Variant Modal ── */}
       {editVariant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -947,10 +1201,6 @@ export default function InventoryView({ currentUser }) {
                     className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                 </Field>
               </div>
-              <Field label="Stock">
-                <input type="number" min="0" step="0.01" value={evStock} onChange={e => setEvStock(e.target.value)}
-                  className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
-              </Field>
               {evError && <p className="text-sm text-danger-500">{evError}</p>}
               <div className="flex gap-2 pt-1">
                 <button onClick={() => setEditVariant(null)}

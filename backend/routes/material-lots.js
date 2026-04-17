@@ -110,6 +110,45 @@ router.post('/', async (req, res) => {
   }
 });
 
+// POST /api/material-lots/deduct — FIFO removal (damage/loss/correction)
+router.post('/deduct', async (req, res) => {
+  try {
+    const { product_id, color, meters, reason } = req.body;
+    if (!product_id || !color || !meters || Number(meters) <= 0) {
+      return res.status(400).json({ error: 'product_id, color, and meters > 0 required' });
+    }
+    const db = await getDb();
+    let remaining = Number(meters);
+    const lots = queryAll(db,
+      `SELECT * FROM material_lots
+       WHERE product_id = ? AND color = ? AND status = 'active' AND remaining_meters > 0
+       ORDER BY id ASC`,
+      [Number(product_id), color]
+    );
+    if (lots.length === 0) return res.status(400).json({ error: 'No active lots found for this color' });
+
+    const totalAvailable = lots.reduce((s, l) => s + l.remaining_meters, 0);
+    if (remaining > totalAvailable) {
+      return res.status(400).json({ error: `Only ${totalAvailable.toFixed(1)}m available` });
+    }
+
+    for (const lot of lots) {
+      if (remaining <= 0) break;
+      const take = Math.min(lot.remaining_meters, remaining);
+      const newRemaining = lot.remaining_meters - take;
+      db.run(
+        `UPDATE material_lots SET remaining_meters = ?, status = ? WHERE id = ?`,
+        [newRemaining, newRemaining <= 0 ? 'depleted' : 'active', lot.id]
+      );
+      remaining -= take;
+    }
+    saveDb();
+    res.json({ message: `${meters}m deducted (${reason || 'manual adjustment'})` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // PATCH /api/material-lots/:id — update price or notes (admin correction)
 router.patch('/:id', async (req, res) => {
   try {

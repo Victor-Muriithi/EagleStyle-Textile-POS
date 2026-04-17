@@ -46,7 +46,9 @@
       "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const p=JSON.parse\\(d\\);console.log\\('Products:',p.length\\);p.forEach\\(x=>console.log\\(' -',x.name,'| variants:',x.variants?.length\\)\\);}\\)\")",
       "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const p=JSON.parse\\(d\\);console.log\\('Products:',p.length\\);p.forEach\\(x=>console.log\\(' -',x.name,'| variants:',x.variants?.length\\)\\);}\\);\")",
       "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const v=JSON.parse\\(d\\);console.log\\('Variants for id=1:',v.length\\);v.slice\\(0,3\\).forEach\\(x=>console.log\\(' -',x.color,'|',x.size,'| Ksh',x.price,'| stock:',x.stock_quantity\\)\\);}\\);\")",
-      "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const v=JSON.parse\\(d\\);console.log\\('Total variants:',v.length\\);v.slice\\(0,5\\).forEach\\(x=>console.log\\(' -',x.color||'\\(no color\\)','|',x.size||'\\(no size\\)','| Ksh',x.price,'| stock:',x.stock_quantity\\)\\);}\\);\")"
+      "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const v=JSON.parse\\(d\\);console.log\\('Total variants:',v.length\\);v.slice\\(0,5\\).forEach\\(x=>console.log\\(' -',x.color||'\\(no color\\)','|',x.size||'\\(no size\\)','| Ksh',x.price,'| stock:',x.stock_quantity\\)\\);}\\);\")",
+      "Bash(node --input-type=module)",
+      "Bash(npm --version)"
     ]
   }
 }

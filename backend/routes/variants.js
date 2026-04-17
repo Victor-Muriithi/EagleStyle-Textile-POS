@@ -133,6 +133,35 @@ router.post('/:id/add-stock', async (req, res) => {
   }
 });
 
+// POST /api/variants/:id/remove-stock
+router.post('/:id/remove-stock', async (req, res) => {
+  try {
+    const { quantity, reason, performed_by } = req.body;
+    if (!quantity || Number(quantity) <= 0) {
+      return res.status(400).json({ error: 'quantity must be positive' });
+    }
+    const db = await getDb();
+    const variant = queryOne(db, 'SELECT * FROM variants WHERE id = ?', [Number(req.params.id)]);
+    if (!variant) return res.status(404).json({ error: 'Variant not found' });
+
+    const before = variant.stock_quantity;
+    const after  = Math.max(0, before - Number(quantity));
+    db.run('UPDATE variants SET stock_quantity = ? WHERE id = ?', [after, variant.id]);
+
+    db.run(
+      `INSERT INTO stock_movements
+         (product_id, movement_type, quantity_change, quantity_before, quantity_after, reason, performed_by)
+       VALUES (?, 'adjustment_remove', ?, ?, ?, ?, ?)`,
+      [variant.product_id, -Number(quantity), before, after, reason || 'Stock Out', performed_by || 'admin']
+    );
+    saveDb();
+    res.json(queryOne(db, 'SELECT * FROM variants WHERE id = ?', [variant.id]));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to remove stock' });
+  }
+});
+
 // DELETE /api/variants/:id
 router.delete('/:id', async (req, res) => {
   try {

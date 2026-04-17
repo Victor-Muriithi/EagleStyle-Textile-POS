@@ -63,6 +63,12 @@ export const getMaterialColors = (product_id) =>
 export const createMaterialLot = (data) => api.post('/material-lots', data).then(r => r.data);
 export const updateMaterialLot = (id, data) => api.patch(`/material-lots/${id}`, data).then(r => r.data);
 
+export const removeVariantStock = (id, quantity, reason, performed_by) =>
+  api.post(`/variants/${id}/remove-stock`, { quantity, reason, performed_by }).then(r => r.data);
+
+export const deductMaterialLot = (product_id, color, meters, reason) =>
+  api.post('/material-lots/deduct', { product_id, color, meters, reason }).then(r => r.data);
+
 // Piece Stock
 export const getPieceStock = (params = {}) => {
   const qs = new URLSearchParams(params).toString();

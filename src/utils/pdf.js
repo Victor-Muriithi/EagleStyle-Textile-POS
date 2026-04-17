@@ -111,13 +111,13 @@ export async function generateReceiptPDF(transaction) {
   // ── Company header ────────────────────────────────────────────────────────
   center(doc, COMPANY.name, y, 8, true);
   y += 5;
-  center(doc, COMPANY.tagline, y, 6.5);
+  center(doc, COMPANY.tagline, y, 7);
   y += 3.5;
-  center(doc, COMPANY.pobox, y, 6.5);
+  center(doc, COMPANY.pobox, y, 7);
   y += 3.5;
-  center(doc, COMPANY.email, y, 6.5);
+  center(doc, COMPANY.email, y, 7);
   y += 3.5;
-  center(doc, COMPANY.tel, y, 6.5);
+  center(doc, COMPANY.tel, y, 7);
   y += 2;
 
   y = divider(doc, y, true);
@@ -173,8 +173,7 @@ export async function generateReceiptPDF(transaction) {
   y = divider(doc, y);   // dotted line under headers
 
   // ── Line items ────────────────────────────────────────────────────────────
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
+  doc.setFontSize(7.5);
 
   for (const item of items) {
     const name  = (item.product_name || '').replace(/\s*Material\s*/gi, '').trim();
@@ -185,20 +184,22 @@ export async function generateReceiptPDF(transaction) {
     const amt   = Number(item.line_total  || 0).toFixed(0);
 
     const nameTrunc = name.length > 16 ? name.substring(0, 15) + '…' : name;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
     doc.text(nameTrunc, C.item, y);
+    doc.setFont('helvetica', 'normal');
     doc.text(unit,      C.unit, y);
     doc.text(qty,       C.qty,  y);
-    // Right-align rate and amt under their headers
+    doc.setFont('helvetica', 'bold');
     doc.text(rate, C.rateR - doc.getTextWidth(rate), y);
     doc.text(amt,  C.amtR  - doc.getTextWidth(amt),  y);
-    y += 3.5;
+    y += 4;
 
-    // Color on its own indented line — same size, dark grey, clearly readable
+    // Color on its own indented line
     if (color) {
+      doc.setFont('helvetica', 'bold');
       doc.setFontSize(7);
-      doc.setTextColor(60, 60, 60);
+      doc.setTextColor(40, 40, 40);
       doc.text(`  \u2192 ${color}`, C.item, y);
       doc.setTextColor(0, 0, 0);
       y += 3.5;

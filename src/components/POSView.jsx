@@ -70,6 +70,9 @@ export default function POSView({ currentUser }) {
   const [addVariantSize, setAddVariantSize]     = useState('');
   const [addVariant, setAddVariant]             = useState(null);
   const [addVariantsLoading, setAddVariantsLoading] = useState(false);
+  const [addColorSearch, setAddColorSearch] = useState('');
+  const [addColorOpen,   setAddColorOpen]   = useState(false);
+  const addColorRef = useRef(null);
 
   // Inline edit row
   const [editingKey, setEditingKey] = useState(null);
@@ -104,6 +107,7 @@ export default function POSView({ currentUser }) {
       if (customerRef.current && !customerRef.current.contains(e.target)) setCustomerDropdownOpen(false);
       if (addDropdownRef.current && !addDropdownRef.current.contains(e.target)) setAddDropdownOpen(false);
       if (matColorRef.current && !matColorRef.current.contains(e.target)) setMatColorOpen(false);
+      if (addColorRef.current && !addColorRef.current.contains(e.target)) setAddColorOpen(false);
     };
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
@@ -138,6 +142,7 @@ export default function POSView({ currentUser }) {
     setMatSaleType('cut'); setMatRollCount('1'); setMatKgInput('');
     setPieceBulkMode(false);
     setAddVariants([]); setAddVariantColor(''); setAddVariantSize(''); setAddVariant(null);
+    setAddColorSearch(''); setAddColorOpen(false);
   };
 
   // ── Product selected ────────────────────────────────────────────────────
@@ -762,20 +767,52 @@ export default function POSView({ currentUser }) {
                             <p className="text-xs text-neutral-400 text-center py-1">Loading variants...</p>
                           )}
 
-                          {/* Color picker */}
+                          {/* Color searchable dropdown */}
                           {!addVariantsLoading && variantColors.length > 0 && (
-                            <div>
-                              <p className="text-xs font-semibold text-neutral-600 mb-1">Color *</p>
-                              <div className="flex flex-wrap gap-1.5">
-                                {variantColors.map(c => (
-                                  <button key={c} type="button"
-                                    onClick={() => { setAddVariantColor(c); setAddVariantSize(''); }}
-                                    className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-all ${
-                                      addVariantColor === c
-                                        ? 'bg-primary-600 text-white border-primary-600'
-                                        : 'bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300'
-                                    }`}>{c}</button>
-                                ))}
+                            <div ref={addColorRef}>
+                              <p className="text-xs font-semibold text-neutral-600 mb-1">Colour *</p>
+                              <div className="relative">
+                                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-neutral-400 pointer-events-none" />
+                                <input
+                                  type="text"
+                                  value={addVariantColor ? addVariantColor : addColorSearch}
+                                  onChange={e => {
+                                    setAddColorSearch(e.target.value);
+                                    setAddVariantColor('');
+                                    setAddVariantSize('');
+                                    setAddColorOpen(true);
+                                  }}
+                                  onFocus={() => setAddColorOpen(true)}
+                                  placeholder="Search colour..."
+                                  autoComplete="off"
+                                  className="w-full pl-7 pr-7 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                                />
+                                {addVariantColor && (
+                                  <button
+                                    type="button"
+                                    onMouseDown={e => { e.preventDefault(); setAddVariantColor(''); setAddColorSearch(''); setAddVariantSize(''); setAddVariant(null); }}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-neutral-400 hover:text-neutral-700"
+                                  ><X className="w-3.5 h-3.5" /></button>
+                                )}
+                                {addColorOpen && !addVariantColor && (
+                                  <ul className="absolute z-50 left-0 right-0 top-full mt-1 bg-white border border-neutral-200 rounded-xl shadow-lg max-h-36 overflow-y-auto">
+                                    {variantColors
+                                      .filter(c => !addColorSearch.trim() || c.toLowerCase().includes(addColorSearch.toLowerCase()))
+                                      .map(c => {
+                                        const v = addVariants.find(x => x.color === c);
+                                        return (
+                                          <li key={c}>
+                                            <button type="button"
+                                              onMouseDown={e => { e.preventDefault(); setAddVariantColor(c); setAddColorSearch(''); setAddColorOpen(false); setAddVariantSize(''); }}
+                                              className="w-full flex items-center justify-between px-3 py-2 text-left text-sm hover:bg-primary-50 transition-colors">
+                                              <span className="font-medium text-neutral-800">{c}</span>
+                                              {v && <span className="text-xs text-neutral-400">{v.stock_quantity} {v.unit || 'pcs'}</span>}
+                                            </button>
+                                          </li>
+                                        );
+                                      })}
+                                  </ul>
+                                )}
                               </div>
                             </div>
                           )}
