@@ -6,12 +6,12 @@ import { downloadReceipt, printReceipt } from '../utils/pdf';
 export default function ReceiptModal({ transaction, totals, customerName, onClose, onComplete }) {
   const isPending = transaction?.status === 'pending';
 
-  const handleDownload = () => {
-    if (transaction) downloadReceipt({ ...transaction, customer_name: customerName });
+  const handleDownload = async () => {
+    if (transaction) await downloadReceipt({ ...transaction, customer_name: customerName });
   };
 
-  const handlePrint = () => {
-    if (transaction) printReceipt({ ...transaction, customer_name: customerName });
+  const handlePrint = async () => {
+    if (transaction) await printReceipt({ ...transaction, customer_name: customerName });
   };
 
   const handleDone = () => {

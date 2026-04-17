@@ -45,4 +45,44 @@ export const createUser = (data) => api.post('/auth/users', data).then(r => r.da
 export const updateUser = (id, data) => api.put(`/auth/users/${id}`, data).then(r => r.data);
 export const deleteUser = (id) => api.delete(`/auth/users/${id}`).then(r => r.data);
 
+// Variants
+export const getVariants = (product_id) => api.get(`/variants?product_id=${product_id}`).then(r => r.data);
+export const createVariant = (data) => api.post('/variants', data).then(r => r.data);
+export const updateVariant = (id, data) => api.put(`/variants/${id}`, data).then(r => r.data);
+export const deleteVariant = (id) => api.delete(`/variants/${id}`).then(r => r.data);
+export const addVariantStock = (id, quantity, reason, performed_by) =>
+  api.post(`/variants/${id}/add-stock`, { quantity, reason, performed_by }).then(r => r.data);
+
+// Material Lots
+export const getMaterialLots = (params = {}) => {
+  const qs = new URLSearchParams(params).toString();
+  return api.get(`/material-lots${qs ? `?${qs}` : ''}`).then(r => r.data);
+};
+export const getMaterialColors = (product_id) =>
+  api.get(`/material-lots/colors?product_id=${product_id}`).then(r => r.data);
+export const createMaterialLot = (data) => api.post('/material-lots', data).then(r => r.data);
+export const updateMaterialLot = (id, data) => api.patch(`/material-lots/${id}`, data).then(r => r.data);
+
+// Piece Stock
+export const getPieceStock = (params = {}) => {
+  const qs = new URLSearchParams(params).toString();
+  return api.get(`/piece-stock${qs ? `?${qs}` : ''}`).then(r => r.data);
+};
+export const receivePieceStock = (data) => api.post('/piece-stock/receive', data).then(r => r.data);
+export const deductPieceStock = (data) => api.post('/piece-stock/deduct', data).then(r => r.data);
+
+// Stock Transfers
+export const getStockTransfers = () => api.get('/stock-transfers').then(r => r.data);
+export const createStockTransfer = (data) => api.post('/stock-transfers', data).then(r => r.data);
+
+// Reports — Material
+export const getMaterialStats = (month) =>
+  api.get(`/reports/material-stats${month ? `?month=${month}` : ''}`).then(r => r.data);
+
+// Reports — Daily & Monthly
+export const getDailyReport = (date) =>
+  api.get(`/reports/daily${date ? `?date=${date}` : ''}`).then(r => r.data);
+export const getMonthlyReport = (month) =>
+  api.get(`/reports/monthly${month ? `?month=${month}` : ''}`).then(r => r.data);
+
 export default api;

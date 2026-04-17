@@ -23,9 +23,9 @@ router.get('/', async (req, res) => {
     const { product_id, limit = 100 } = req.query;
 
     let sql = `
-      SELECT sm.*, p.name as product_name, p.sku, p.color
+      SELECT sm.*, COALESCE(p.name, 'Unknown') as product_name, p.color
       FROM stock_movements sm
-      JOIN products p ON sm.product_id = p.id
+      LEFT JOIN products p ON sm.product_id = p.id
     `;
     const params = [];
 

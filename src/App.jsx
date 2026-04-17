@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import Dashboard from './components/Dashboard';
@@ -9,6 +9,9 @@ import SettingsView from './components/SettingsView';
 import LoginView from './components/LoginView';
 import CustomersView from './components/CustomersView';
 import HRView from './components/HRView';
+import WarehouseView from './components/WarehouseView';
+
+const INACTIVITY_MS = 30 * 60 * 1000; // 30 minutes
 
 const viewTitles = {
   dashboard: 'Reports & Analytics',
@@ -16,6 +19,7 @@ const viewTitles = {
   transactions: 'Transaction History',
   customers: 'Customers',
   inventory: 'Inventory Management',
+  warehouse: 'Warehouse Management',
   hr: 'HR — Employee Management',
   settings: 'Settings',
 };
@@ -31,17 +35,37 @@ function getStoredUser() {
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(getStoredUser);
-  const [activeView, setActiveView] = useState('dashboard');
+  const [activeView, setActiveView]   = useState('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const inactivityTimer = useRef(null);
 
-  const handleLogin = (user) => {
-    setCurrentUser(user);
-  };
-
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     localStorage.removeItem('pos_user');
     setCurrentUser(null);
     setActiveView('dashboard');
+  }, []);
+
+  const resetTimer = useCallback(() => {
+    if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
+    inactivityTimer.current = setTimeout(handleLogout, INACTIVITY_MS);
+  }, [handleLogout]);
+
+  // Attach inactivity listeners when logged in
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'];
+    events.forEach(e => window.addEventListener(e, resetTimer, { passive: true }));
+    resetTimer(); // start timer immediately on login
+
+    return () => {
+      events.forEach(e => window.removeEventListener(e, resetTimer));
+      if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
+    };
+  }, [currentUser, resetTimer]);
+
+  const handleLogin = (user) => {
+    setCurrentUser(user);
   };
 
   if (!currentUser) {
@@ -55,6 +79,7 @@ export default function App() {
       case 'transactions': return <TransactionHistory />;
       case 'customers':    return <CustomersView currentUser={currentUser} />;
       case 'inventory':    return <InventoryView currentUser={currentUser} />;
+      case 'warehouse':    return (currentUser?.role === 'admin' || currentUser?.role === 'manager') ? <WarehouseView currentUser={currentUser} /> : <Dashboard />;
       case 'hr':           return currentUser?.role === 'admin' ? <HRView currentUser={currentUser} /> : <Dashboard />;
       case 'settings':     return <SettingsView currentUser={currentUser} onLogout={handleLogout} />;
       default:             return <Dashboard />;

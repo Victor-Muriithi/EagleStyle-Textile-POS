@@ -1,114 +1,127 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Plus, Edit2, Trash2, X, Check, AlertTriangle, Package,
-  TrendingUp, TrendingDown, Download, ChevronDown, ArrowUpRight, ArrowDownRight,
+  TrendingUp, TrendingDown, Download, ArrowUpRight, ArrowDownRight,
+  Search, ChevronDown, Layers,
 } from 'lucide-react';
 import {
   getProducts, createProduct, updateProduct, deleteProduct,
-  getStockMovements, createStockMovement,
+  getVariants, createVariant, updateVariant, deleteVariant, addVariantStock,
+  getStockMovements, createMaterialLot,
 } from '../utils/api';
 import { formatCurrency } from '../utils/formatter';
 
-const CATEGORIES = [
-  'Sewing Thread', 'Embroidery Thread', 'Derrick Material',
-  'Fleece Jacket Zips', 'Elastic', 'Elastic Cord', 'Twill Tape',
-  'Cord Lock', 'Other',
-];
-
-const UNITS = [
-  { value: 'pcs', label: 'Pieces (pcs)' },
-  { value: 'm', label: 'Meters (m)' },
-  { value: 'rolls', label: 'Rolls' },
-  { value: 'spools', label: 'Spools' },
-  { value: 'kg', label: 'Kilograms (kg)' },
-  { value: 'yards', label: 'Yards' },
-];
-
-const IN_REASONS = ['Purchase', 'Return', 'Donation', 'Adjustment', 'Other'];
-const OUT_REASONS = ['Damaged', 'Loss', 'Correction', 'Manual Sale', 'Other'];
-
+const UNITS = ['pcs', 'm', 'roll', 'spools', 'kg', 'yards'];
 const LOW_STOCK = 10;
 
-const emptyForm = {
-  name: '', sku: '', category: 'Sewing Thread', subcategory: '',
-  color: '', size: '', price: '', stock_quantity: '', unit: 'pcs',
-};
-
 const MOVEMENT_LABELS = {
-  sale:              { label: 'Sale',       color: 'text-danger-500',    bg: 'bg-danger-500/10',    Icon: TrendingDown },
-  adjustment_add:    { label: 'Stock In',   color: 'text-secondary-500', bg: 'bg-secondary-500/10', Icon: TrendingUp   },
-  adjustment_remove: { label: 'Stock Out',  color: 'text-amber-500',     bg: 'bg-amber-500/10',     Icon: TrendingDown },
-  correction:        { label: 'Correction', color: 'text-primary-600',   bg: 'bg-primary-600/10',   Icon: Edit2        },
-  initial:           { label: 'Initial',    color: 'text-neutral-500',   bg: 'bg-neutral-100',      Icon: Package      },
+  sale:              { label: 'Sale',      color: 'text-danger-500',    bg: 'bg-danger-500/10',    Icon: TrendingDown },
+  adjustment_add:    { label: 'Stock In',  color: 'text-secondary-500', bg: 'bg-secondary-500/10', Icon: TrendingUp   },
+  adjustment_remove: { label: 'Stock Out', color: 'text-amber-500',     bg: 'bg-amber-500/10',     Icon: TrendingDown },
+  correction:        { label: 'Correction',color: 'text-primary-600',   bg: 'bg-primary-600/10',   Icon: Edit2        },
+  initial:           { label: 'Initial',   color: 'text-neutral-500',   bg: 'bg-neutral-100',      Icon: Package      },
 };
+const movementMeta = (t) => MOVEMENT_LABELS[t] || { label: t, color: 'text-neutral-500', bg: 'bg-neutral-100', Icon: Package };
 
-function movementMeta(type) {
-  return MOVEMENT_LABELS[type] || { label: type, color: 'text-neutral-500', bg: 'bg-neutral-100', Icon: Package };
-}
-
-// Cascading dropdown helpers
-function distinctNames(products) {
-  return [...new Set(products.map(p => p.name))].sort();
-}
-function colorsForName(products, name) {
-  return [...new Set(products.filter(p => p.name === name && p.color).map(p => p.color))].sort();
-}
-function sizesForNameColor(products, name, color) {
-  return [...new Set(
-    products.filter(p => p.name === name && p.color === color && p.size).map(p => p.size)
-  )].sort();
-}
-function findProduct(products, name, color, size) {
-  return products.find(p =>
-    p.name === name &&
-    (!color || p.color === color) &&
-    (!size || p.size === size)
-  ) || null;
-}
+// ── helpers ──────────────────────────────────────────────────────────────────
+const distinctNames    = (products) => [...new Set(products.map(p => p.name).filter(Boolean))].sort();
+const distinctColors   = (products) => [...new Set(products.flatMap(p => (p.variants || []).map(v => v.color)).filter(Boolean))].sort();
+const variantLabel     = (v) => [v.color, v.size].filter(Boolean).join(' / ') || 'Default';
 
 export default function InventoryView({ currentUser }) {
   const isAdmin = currentUser?.role === 'admin';
-  const [activeTab, setActiveTab] = useState('items');
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  // Items tab filters
-  const [filterItem, setFilterItem] = useState('');
-  const [filterColor, setFilterColor] = useState('');
-  const [filterSize, setFilterSize] = useState('');
-
-  // Add/Edit product modal
-  const [showModal, setShowModal] = useState(false);
-  const [editProduct, setEditProduct] = useState(null);
-  const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [deleteConfirm, setDeleteConfirm] = useState(null);
-
-  // Stock Management tab
-  const [movements, setMovements] = useState([]);
+  const [activeTab, setActiveTab]   = useState('items');
+  const [products, setProducts]     = useState([]);
+  const [loading, setLoading]       = useState(true);
+  const [movements, setMovements]   = useState([]);
   const [movementsLoading, setMovementsLoading] = useState(false);
 
-  // Add Stock (In) form
-  const [inItem, setInItem]     = useState('');
-  const [inColor, setInColor]   = useState('');
-  const [inSize, setInSize]     = useState('');
-  const [inQty, setInQty]       = useState('');
-  const [inReason, setInReason] = useState('Purchase');
-  const [inSaving, setInSaving] = useState(false);
-  const [inError, setInError]   = useState('');
+  // Add Item modal
+  const [showAddItem,    setShowAddItem]    = useState(false);
+  const [aiName,         setAiName]         = useState('');
+  const [aiColor,        setAiColor]        = useState('');
+  const [aiColorCode,    setAiColorCode]    = useState('');
+  const [aiSize,         setAiSize]         = useState('');
+  const [aiPrice,        setAiPrice]        = useState('');
+  const [aiUnit,         setAiUnit]         = useState('pcs');
+  const [aiStock,        setAiStock]        = useState('');
+  const [aiError,        setAiError]        = useState('');
+  const [aiSaving,       setAiSaving]       = useState(false);
+  const [aiIsMaterial,   setAiIsMaterial]   = useState(false);
+  // Material rolls for Add Item
+  const [aiRolls,        setAiRolls]        = useState([{ kg: '', meters: '' }]);
 
-  // Deduct Stock (Out) form
-  const [outItem, setOutItem]     = useState('');
-  const [outColor, setOutColor]   = useState('');
-  const [outSize, setOutSize]     = useState('');
-  const [outQty, setOutQty]       = useState('');
-  const [outReason, setOutReason] = useState('Damaged');
-  const [outSaving, setOutSaving] = useState(false);
-  const [outError, setOutError]   = useState('');
+  // Add Stock modal
+  const [showAddStock, setShowAddStock]   = useState(false);
+  const [asProduct, setAsProduct]         = useState(null);
+  const [asVariant, setAsVariant]         = useState(null);
+  const [asQty,     setAsQty]             = useState('');
+  const [asReason,  setAsReason]          = useState('Purchase');
+  const [asError,   setAsError]           = useState('');
+  const [asSaving,  setAsSaving]          = useState(false);
+  // Material lot fields — multi-roll batch
+  const [asColor,     setAsColor]         = useState('');
+  const [asColorCode, setAsColorCode]     = useState('');
+  const [asRolls,     setAsRolls]         = useState([{ kg: '', meters: '' }]);
+  const FLEECE_RATIO = 1.62; // kg → meters
+
+  const updateRoll = (idx, field, val) => {
+    setAsRolls(prev => {
+      const next = prev.map((r, i) => i === idx ? { ...r, [field]: val } : r);
+      // For Fleece: auto-calc meters from kg
+      if (field === 'kg' && val && Number(val) > 0) {
+        next[idx].meters = String(Math.round(Number(val) * FLEECE_RATIO * 10) / 10);
+      }
+      return next;
+    });
+  };
+
+  const addRoll = () => setAsRolls(prev => [...prev, { kg: '', meters: '' }]);
+  const removeRoll = (idx) => setAsRolls(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev);
+  const resetAsRolls = () => { setAsColor(''); setAsColorCode(''); setAsRolls([{ kg: '', meters: '' }]); };
+
+  // Add Item roll helpers
+  const updateAiRoll = (idx, field, val) => {
+    setAiRolls(prev => {
+      const next = prev.map((r, i) => i === idx ? { ...r, [field]: val } : r);
+      if (field === 'kg' && val && Number(val) > 0) {
+        const isFl = aiName.toLowerCase().includes('fleece material');
+        if (isFl) next[idx].meters = String(Math.round(Number(val) * FLEECE_RATIO * 10) / 10);
+      }
+      return next;
+    });
+  };
+  const addAiRoll = () => setAiRolls(prev => [...prev, { kg: '', meters: '' }]);
+  const removeAiRoll = (idx) => setAiRolls(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev);
+
+  // Edit variant modal
+  const [editVariant,  setEditVariant]    = useState(null);
+  const [evPrice,      setEvPrice]        = useState('');
+  const [evStock,      setEvStock]        = useState('');
+  const [evColor,      setEvColor]        = useState('');
+  const [evColorCode,  setEvColorCode]    = useState('');
+  const [evSize,       setEvSize]         = useState('');
+  const [evError,      setEvError]        = useState('');
+  const [evSaving,     setEvSaving]       = useState(false);
+
+  // Delete confirm
+  const [deleteConfirm, setDeleteConfirm] = useState(null); // { type: 'product'|'variant', item }
+  const [expandedProducts, setExpandedProducts] = useState(new Set());
+
+  const toggleExpand = (id) => setExpandedProducts(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+
+  // Activity filters
+  const [actSearch,     setActSearch]     = useState('');
+  const [actFilterType, setActFilterType] = useState('');
+  const [actFilterFrom, setActFilterFrom] = useState('');
+  const [actFilterTo,   setActFilterTo]   = useState('');
 
   useEffect(() => { loadProducts(); }, []);
-  useEffect(() => { if (activeTab === 'stock') loadMovements(); }, [activeTab]);
+  useEffect(() => { if (activeTab === 'activity') loadMovements(); }, [activeTab]);
 
   const loadProducts = async () => {
     setLoading(true);
@@ -119,621 +132,832 @@ export default function InventoryView({ currentUser }) {
 
   const loadMovements = async () => {
     setMovementsLoading(true);
-    try { setMovements(await getStockMovements(null, 200)); }
+    try { setMovements(await getStockMovements(null, 300)); }
     catch (e) { console.error(e); }
     finally { setMovementsLoading(false); }
   };
 
-  // ── Items tab filtered list ──
-  const itemNames   = distinctNames(products);
-  const itemColors  = filterItem  ? colorsForName(products, filterItem)             : [];
-  const itemSizes   = filterColor ? sizesForNameColor(products, filterItem, filterColor) : [];
-
-  const filteredItems = products.filter(p => {
-    if (filterItem  && p.name  !== filterItem)  return false;
-    if (filterColor && p.color !== filterColor) return false;
-    if (filterSize  && p.size  !== filterSize)  return false;
-    return true;
-  });
-
-  // ── Cascading for In form ──
-  const inColors = inItem  ? colorsForName(products, inItem)              : [];
-  const inSizes  = inColor ? sizesForNameColor(products, inItem, inColor) : [];
-  const inProduct = inItem ? findProduct(products, inItem, inColor, inSize) : null;
-
-  // ── Cascading for Out form ──
-  const outColors = outItem  ? colorsForName(products, outItem)               : [];
-  const outSizes  = outColor ? sizesForNameColor(products, outItem, outColor) : [];
-  const outProduct = outItem ? findProduct(products, outItem, outColor, outSize) : null;
-
-  // ── Add to Inventory ──
-  const handleStockIn = async () => {
-    if (!inProduct) { setInError('Select a valid item'); return; }
-    if (!inQty || Number(inQty) <= 0) { setInError('Enter a valid quantity'); return; }
-    setInSaving(true); setInError('');
+  // ── Add Item ──────────────────────────────────────────────────────────────
+  const handleAddItem = async () => {
+    if (!aiName.trim()) { setAiError('Item name is required'); return; }
+    if (!aiPrice || Number(aiPrice) < 0) { setAiError('Price is required'); return; }
+    setAiSaving(true); setAiError('');
     try {
-      await createStockMovement({
-        product_id: inProduct.id,
-        movement_type: 'adjustment_add',
-        quantity_change: Number(inQty),
-        reason: inReason,
-        performed_by: currentUser?.username || 'admin',
-      });
-      setProducts(prev => prev.map(p =>
-        p.id === inProduct.id ? { ...p, stock_quantity: p.stock_quantity + Number(inQty) } : p
-      ));
-      setInItem(''); setInColor(''); setInSize(''); setInQty(''); setInReason('Purchase');
-      loadMovements();
-    } catch (e) { setInError(e.response?.data?.error || 'Failed'); }
-    finally { setInSaving(false); }
-  };
-
-  // ── Deduct from Inventory ──
-  const handleStockOut = async () => {
-    if (!outProduct) { setOutError('Select a valid item'); return; }
-    if (!outQty || Number(outQty) <= 0) { setOutError('Enter a valid quantity'); return; }
-    setOutSaving(true); setOutError('');
-    try {
-      await createStockMovement({
-        product_id: outProduct.id,
-        movement_type: 'adjustment_remove',
-        quantity_change: -Number(outQty),
-        reason: outReason,
-        performed_by: currentUser?.username || 'admin',
-      });
-      setProducts(prev => prev.map(p =>
-        p.id === outProduct.id
-          ? { ...p, stock_quantity: Math.max(0, p.stock_quantity - Number(outQty)) }
-          : p
-      ));
-      setOutItem(''); setOutColor(''); setOutSize(''); setOutQty(''); setOutReason('Damaged');
-      loadMovements();
-    } catch (e) { setOutError(e.response?.data?.error || 'Failed'); }
-    finally { setOutSaving(false); }
-  };
-
-  // ── Product modal ──
-  const openAdd = () => {
-    setEditProduct(null); setForm(emptyForm); setFormError(''); setShowModal(true);
-  };
-  const openEdit = (p) => {
-    setEditProduct(p);
-    setForm({ name: p.name, sku: p.sku || '', category: p.category || 'Sewing Thread',
-      subcategory: p.subcategory || '', color: p.color || '', size: p.size || '',
-      price: p.price, stock_quantity: p.stock_quantity, unit: p.unit || 'pcs' });
-    setFormError(''); setShowModal(true);
-  };
-  const handleSave = async () => {
-    if (!form.name.trim() || form.price === '') { setFormError('Name and price are required'); return; }
-    setSaving(true); setFormError('');
-    try {
-      const payload = { ...form, price: Number(form.price), stock_quantity: Number(form.stock_quantity) || 0 };
-      if (editProduct) {
-        const updated = await updateProduct(editProduct.id, payload);
-        setProducts(prev => prev.map(p => p.id === editProduct.id ? updated : p));
-      } else {
-        const created = await createProduct(payload);
-        setProducts(prev => [...prev, created]);
+      let product = products.find(p => p.name.toLowerCase() === aiName.trim().toLowerCase());
+      if (!product) {
+        product = await createProduct({ name: aiName.trim(), unit: aiIsMaterial ? 'm' : aiUnit, is_material: aiIsMaterial ? 1 : 0 });
       }
-      setShowModal(false);
-    } catch (e) { setFormError(e.response?.data?.error || 'Failed to save'); }
-    finally { setSaving(false); }
-  };
-  const handleDelete = async (id) => {
-    try {
-      await deleteProduct(id);
-      setProducts(prev => prev.filter(p => p.id !== id));
-      setDeleteConfirm(null);
-    } catch (e) { console.error(e); }
+      // Create variant (stock=0 for materials; tracked via lots)
+      await createVariant({
+        product_id: product.id,
+        color: aiColor.trim(),
+        color_code: aiColorCode.trim() || undefined,
+        size: aiSize.trim(),
+        price: Number(aiPrice),
+        stock_quantity: aiIsMaterial ? 0 : (Number(aiStock) || 0),
+        unit: aiIsMaterial ? 'm' : aiUnit,
+      });
+      // For materials: create a lot for each roll with meters > 0
+      if (aiIsMaterial) {
+        const validRolls = aiRolls.filter(r => Number(r.meters) > 0);
+        for (const roll of validRolls) {
+          await createMaterialLot({
+            product_id: product.id,
+            color: aiColor.trim(),
+            length_meters: Number(roll.meters),
+            price_per_meter: Number(aiPrice),
+            location: 'shop',
+            ...(roll.kg && Number(roll.kg) > 0 ? { kg_weight: Number(roll.kg) } : {}),
+          });
+        }
+      }
+      await loadProducts();
+      setShowAddItem(false);
+      resetAddItem();
+    } catch (e) {
+      setAiError(e.response?.data?.error || 'Failed to add item');
+    } finally { setAiSaving(false); }
   };
 
-  // ── Export CSV ──
+  const resetAddItem = () => {
+    setAiName(''); setAiColor(''); setAiColorCode(''); setAiSize(''); setAiPrice('');
+    setAiUnit('pcs'); setAiStock(''); setAiError(''); setAiIsMaterial(false);
+    setAiRolls([{ kg: '', meters: '' }]);
+  };
+
+  // ── Add Stock ─────────────────────────────────────────────────────────────
+  const isMaterialProduct = asProduct?.is_material === 1;
+  const isFleece = isMaterialProduct && asProduct?.name?.toLowerCase().includes('fleece material');
+
+  const handleAddStock = async () => {
+    if (isMaterialProduct) {
+      if (!asColor) { setAsError('Select a color'); return; }
+      const validRolls = asRolls.filter(r => Number(r.meters) > 0);
+      if (validRolls.length === 0) { setAsError('Enter meters for at least one roll'); return; }
+      setAsSaving(true); setAsError('');
+      try {
+        const pricePerMeter = asProduct.variants?.find(v => v.color === asColor)?.price || 0;
+        for (const roll of validRolls) {
+          const payload = {
+            product_id: asProduct.id,
+            color: asColor,
+            length_meters: Number(roll.meters),
+            price_per_meter: pricePerMeter,
+            location: 'shop',
+          };
+          if (asColorCode.trim()) payload.color_code = asColorCode.trim();
+          if (roll.kg && Number(roll.kg) > 0) payload.kg_weight = Number(roll.kg);
+          await createMaterialLot(payload);
+        }
+        await loadProducts();
+        setShowAddStock(false);
+        setAsProduct(null); resetAsRolls(); setAsError('');
+      } catch (e) {
+        setAsError(e.response?.data?.error || 'Failed to add rolls');
+      } finally { setAsSaving(false); }
+    } else {
+      if (!asVariant) { setAsError('Select an item variant'); return; }
+      if (!asQty || Number(asQty) <= 0) { setAsError('Enter a valid quantity'); return; }
+      setAsSaving(true); setAsError('');
+      try {
+        await addVariantStock(asVariant.id, Number(asQty), asReason, currentUser?.username || 'admin');
+        await loadProducts();
+        setShowAddStock(false);
+        setAsProduct(null); setAsVariant(null); setAsQty(''); setAsReason('Purchase');
+      } catch (e) {
+        setAsError(e.response?.data?.error || 'Failed to add stock');
+      } finally { setAsSaving(false); }
+    }
+  };
+
+  // ── Edit Variant ──────────────────────────────────────────────────────────
+  const openEditVariant = (v) => {
+    setEditVariant(v);
+    setEvPrice(String(v.price));
+    setEvStock(String(v.stock_quantity));
+    setEvColor(v.color);
+    setEvColorCode(v.color_code || '');
+    setEvSize(v.size);
+    setEvError('');
+  };
+
+  const handleEditVariant = async () => {
+    if (!evPrice || Number(evPrice) < 0) { setEvError('Price is required'); return; }
+    setEvSaving(true); setEvError('');
+    try {
+      await updateVariant(editVariant.id, {
+        color: evColor,
+        color_code: evColorCode || undefined,
+        size: evSize,
+        price: Number(evPrice),
+        stock_quantity: Number(evStock) || 0,
+      });
+      await loadProducts();
+      setEditVariant(null);
+    } catch (e) {
+      setEvError(e.response?.data?.error || 'Failed to save');
+    } finally { setEvSaving(false); }
+  };
+
+  // ── Delete ────────────────────────────────────────────────────────────────
+  const handleDelete = async () => {
+    if (!deleteConfirm) return;
+    try {
+      if (deleteConfirm.type === 'product') {
+        await deleteProduct(deleteConfirm.item.id);
+      } else {
+        await deleteVariant(deleteConfirm.item.id);
+      }
+      await loadProducts();
+    } catch (e) { console.error(e); }
+    setDeleteConfirm(null);
+  };
+
+  // ── Export CSV ────────────────────────────────────────────────────────────
   const exportCSV = () => {
-    const rows = [['Name','SKU','Category','Color','Size','Unit','Price','Stock']];
-    products.forEach(p => rows.push([p.name, p.sku||'', p.category||'', p.color||'', p.size||'', p.unit||'pcs', p.price, p.stock_quantity]));
-    const csv = rows.map(r => r.map(v => `"${v}"`).join(',')).join('\n');
+    const rows = [['Item', 'Color', 'Size', 'Price', 'Stock', 'Unit']];
+    for (const p of products) {
+      for (const v of (p.variants || [])) {
+        rows.push([p.name, v.color, v.size, v.price, v.stock_quantity, v.unit || p.unit]);
+      }
+    }
+    const csv = rows.map(r => r.map(x => `"${x}"`).join(',')).join('\n');
     const a = document.createElement('a');
     a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv);
     a.download = 'inventory.csv';
     a.click();
   };
 
-  const TABS = [
-    { id: 'items',      label: 'Items' },
-    { id: 'prices',     label: 'Prices' },
-    { id: 'stock',      label: 'Stock Management' },
-    { id: 'factory',    label: 'Factory Production' },
-  ];
+  // ── Derived: variants for add-stock selector ──────────────────────────────
+  const asVariants = asProduct?.variants || [];
 
   return (
     <div className="flex flex-col h-full overflow-hidden bg-neutral-50">
 
       {/* ── Top bar ── */}
       <div className="flex-shrink-0 flex items-center justify-between px-6 py-3 bg-white border-b border-neutral-200">
-        {/* Tabs */}
         <div className="flex items-center gap-1 bg-neutral-100 rounded-xl p-1">
-          {TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setActiveTab(t.id)}
+          {[['items','Items'],['activity','Stock Activity']].map(([id, label]) => (
+            <button key={id} onClick={() => setActiveTab(id)}
               className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-all ${
-                activeTab === t.id
-                  ? 'bg-white text-neutral-900 shadow-sm'
-                  : 'text-neutral-500 hover:text-neutral-700'
-              }`}
-            >
-              {t.label}
-            </button>
+                activeTab === id ? 'bg-white text-neutral-900 shadow-sm' : 'text-neutral-500 hover:text-neutral-700'
+              }`}>{label}</button>
           ))}
         </div>
-        {/* Actions */}
         <div className="flex items-center gap-2">
-          <button
-            onClick={exportCSV}
-            className="flex items-center gap-1.5 px-4 py-2 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 bg-white hover:bg-neutral-50 transition-all"
-          >
-            <Download className="w-4 h-4" />
-            Export
+          <button onClick={exportCSV}
+            className="flex items-center gap-1.5 px-4 py-2 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 bg-white hover:bg-neutral-50 transition-all">
+            <Download className="w-4 h-4" /> Export
           </button>
-          <button
-            onClick={openAdd}
-            className="flex items-center gap-1.5 px-4 py-2 bg-primary-600 text-white rounded-xl text-sm font-semibold hover:bg-primary-700 transition-all shadow-btn-primary"
-          >
-            <Plus className="w-4 h-4" />
-            Add Item
-          </button>
+          {isAdmin && (
+            <>
+              <button onClick={() => { setShowAddStock(true); setAsProduct(null); resetAsRolls(); setAsVariant(null); setAsQty(''); setAsReason('Purchase'); setAsError(''); }}
+                className="flex items-center gap-1.5 px-4 py-2 border border-secondary-500 text-secondary-600 rounded-xl text-sm font-semibold bg-white hover:bg-secondary-50 transition-all">
+                <ArrowDownRight className="w-4 h-4" /> Add Stock
+              </button>
+              <button onClick={() => { resetAddItem(); setShowAddItem(true); }}
+                className="flex items-center gap-1.5 px-4 py-2 bg-primary-600 text-white rounded-xl text-sm font-semibold hover:bg-primary-700 transition-all shadow-btn-primary">
+                <Plus className="w-4 h-4" /> Add Item
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* ── Tab content ── */}
-      <div className="flex-1 overflow-hidden">
-
-        {/* ══ ITEMS TAB ══ */}
-        {activeTab === 'items' && (
-          <div className="flex flex-col h-full overflow-hidden">
-            {/* Filter row */}
-            <div className="flex-shrink-0 mx-6 mt-4 mb-3 bg-white border border-neutral-200 rounded-xl p-4">
-              <div className="grid grid-cols-3 gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-neutral-400 uppercase tracking-wide mb-1.5">Item</p>
-                  <SelectBox
-                    value={filterItem}
-                    onChange={(v) => { setFilterItem(v); setFilterColor(''); setFilterSize(''); }}
-                    options={itemNames}
-                    placeholder="All Items"
-                    allowAll
-                  />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-neutral-400 uppercase tracking-wide mb-1.5">Color</p>
-                  <SelectBox
-                    value={filterColor}
-                    onChange={(v) => { setFilterColor(v); setFilterSize(''); }}
-                    options={itemColors}
-                    placeholder={filterItem ? 'All Colors' : 'Select item first'}
-                    disabled={!filterItem}
-                    allowAll
-                  />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-neutral-400 uppercase tracking-wide mb-1.5">Size</p>
-                  <SelectBox
-                    value={filterSize}
-                    onChange={setFilterSize}
-                    options={itemSizes}
-                    placeholder={filterColor ? 'All Sizes' : 'Select color first'}
-                    disabled={!filterColor || itemSizes.length === 0}
-                    allowAll
-                  />
-                </div>
-              </div>
+      {/* ── Tab: Items ── */}
+      {activeTab === 'items' && (
+        <div className="flex-1 overflow-auto mx-6 my-4 bg-white border border-neutral-200 rounded-xl">
+          {loading ? (
+            <div className="flex items-center justify-center h-full">
+              <div className="animate-spin w-8 h-8 border-2 border-primary-600 border-t-transparent rounded-full" />
             </div>
+          ) : products.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full text-neutral-400 py-20">
+              <Package className="w-14 h-14 mb-3 opacity-20" />
+              <p className="font-semibold text-neutral-500">No items yet</p>
+              <p className="text-sm mt-1">Use "Add Item" to create your first item.</p>
+            </div>
+          ) : (() => {
+            const pieceProducts    = products.filter(p => !(p.is_material === 1 || p.is_material === '1'));
+            const materialProducts = products.filter(p =>   p.is_material === 1 || p.is_material === '1');
 
-            {/* Products table */}
-            <div className="flex-1 overflow-auto mx-6 mb-4 bg-white border border-neutral-200 rounded-xl">
-              {loading ? (
-                <div className="flex items-center justify-center h-full">
-                  <div className="animate-spin w-8 h-8 border-2 border-primary-600 border-t-transparent rounded-full" />
+            const renderSection = (sectionProducts, sectionLabel, sectionIcon) => {
+              if (sectionProducts.length === 0) return null;
+              return (
+                <div key={sectionLabel}>
+                  {/* Section header */}
+                  <div className="flex items-center gap-2 px-5 py-2.5 bg-neutral-50 border-b border-neutral-100 sticky top-0 z-10">
+                    {sectionIcon}
+                    <span className="text-xs font-bold text-neutral-500 uppercase tracking-widest">{sectionLabel}</span>
+                    <span className="text-xs text-neutral-400 font-medium">({sectionProducts.length})</span>
+                  </div>
+
+                  {sectionProducts.map(product => {
+                    const variants    = product.variants || [];
+                    const isMat       = product.is_material === 1 || product.is_material === '1';
+                    const isExpanded  = expandedProducts.has(product.id);
+                    const totalStock  = variants.reduce((s, v) => s + (Number(v.stock_quantity) || 0), 0);
+                    const hasLow      = !isMat && variants.some(v => v.stock_quantity > 0 && v.stock_quantity <= LOW_STOCK);
+                    const hasOut      = !isMat && variants.some(v => v.stock_quantity <= 0);
+
+                    return (
+                      <div key={product.id} className="border-b border-neutral-100 last:border-b-0">
+
+                        {/* ── Accordion header row ── */}
+                        <div
+                          className="flex items-center gap-3 px-5 py-3.5 hover:bg-neutral-50 cursor-pointer transition-colors select-none"
+                          onClick={() => toggleExpand(product.id)}
+                        >
+                          {/* Chevron */}
+                          <ChevronDown className={`w-4 h-4 text-neutral-400 flex-shrink-0 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
+
+                          {/* Icon */}
+                          {isMat
+                            ? <Layers className="w-4 h-4 text-primary-400 flex-shrink-0" />
+                            : <Package className="w-4 h-4 text-neutral-300 flex-shrink-0" />}
+
+                          {/* Name */}
+                          <span className="font-semibold text-neutral-800 flex-1 text-sm">{product.name}</span>
+
+                          {/* Variant count badge */}
+                          <span className="text-xs px-2 py-0.5 bg-neutral-100 text-neutral-500 rounded-full font-medium">
+                            {variants.length} variant{variants.length !== 1 ? 's' : ''}
+                          </span>
+
+                          {/* Stock summary */}
+                          {!isMat && (
+                            <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                              hasOut  ? 'bg-danger-500/10 text-danger-500' :
+                              hasLow  ? 'bg-amber-500/10 text-amber-600' :
+                              'bg-secondary-500/10 text-secondary-600'
+                            }`}>
+                              {totalStock} {product.unit}
+                            </span>
+                          )}
+                          {isMat && (
+                            <span className="text-xs px-2.5 py-1 rounded-full bg-primary-50 text-primary-600 font-medium">
+                              Material
+                            </span>
+                          )}
+
+                          {/* Delete button */}
+                          {isAdmin && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setDeleteConfirm({ type: 'product', item: product }); }}
+                              className="p-1.5 rounded-lg text-neutral-300 hover:text-danger-500 hover:bg-danger-500/10 transition-all flex-shrink-0"
+                              title="Delete item & all variants"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* ── Expanded variants ── */}
+                        {isExpanded && (
+                          <div className="bg-neutral-50/60 border-t border-neutral-100">
+                            {variants.length === 0 ? (
+                              <p className="pl-16 py-3 text-xs text-neutral-400 italic">No variants yet — use Add Item</p>
+                            ) : (
+                              <table className="w-full text-xs">
+                                <thead>
+                                  <tr className="border-b border-neutral-100">
+                                    <th className="pl-16 pr-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Colour</th>
+                                    <th className="px-3 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Code</th>
+                                    <th className="px-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Size</th>
+                                    <th className="px-4 py-2 text-right font-semibold text-neutral-400 uppercase tracking-wide">Price</th>
+                                    <th className="px-4 py-2 text-right font-semibold text-neutral-400 uppercase tracking-wide">Stock</th>
+                                    <th className="px-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Unit</th>
+                                    {isAdmin && <th className="px-4 py-2 w-10" />}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {variants.map(v => {
+                                    const isOut = !isMat && v.stock_quantity <= 0;
+                                    const isLow = !isMat && !isOut && v.stock_quantity <= LOW_STOCK;
+                                    return (
+                                      <tr key={v.id} className="border-t border-neutral-100 hover:bg-white transition-colors">
+                                        <td className="pl-16 pr-4 py-2.5 text-neutral-600">{v.color || <span className="text-neutral-300">—</span>}</td>
+                                        <td className="px-3 py-2.5 text-neutral-400 font-mono text-[11px]">{v.color_code || <span className="text-neutral-200">—</span>}</td>
+                                        <td className="px-4 py-2.5 text-neutral-500">{v.size || <span className="text-neutral-300">—</span>}</td>
+                                        <td className="px-4 py-2.5 text-right font-semibold text-neutral-700">{formatCurrency(v.price)}</td>
+                                        <td className="px-4 py-2.5 text-right">
+                                          {isMat ? (
+                                            <span className="text-neutral-400">lots</span>
+                                          ) : (
+                                            <span className={`font-semibold ${isOut ? 'text-danger-500' : isLow ? 'text-amber-500' : 'text-neutral-700'}`}>
+                                              {v.stock_quantity}
+                                            </span>
+                                          )}
+                                        </td>
+                                        <td className="px-4 py-2.5 text-neutral-400">{v.unit || product.unit}</td>
+                                        {isAdmin && (
+                                          <td className="px-4 py-2.5">
+                                            <button
+                                              onClick={() => openEditVariant(v)}
+                                              className="p-1 rounded-lg text-neutral-300 hover:text-primary-600 hover:bg-primary-50 transition-all"
+                                              title="Edit variant"
+                                            >
+                                              <Edit2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </td>
+                                        )}
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              ) : filteredItems.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full text-neutral-400 py-16">
-                  <Package className="w-14 h-14 mb-3 opacity-20" />
-                  <p className="font-semibold text-neutral-500 text-base">No items found</p>
-                  <p className="text-sm mt-1">Add your first inventory item to get started.</p>
+              );
+            };
+
+            return (
+              <>
+                {renderSection(pieceProducts,    'Items',     <Package className="w-3.5 h-3.5 text-neutral-400" />)}
+                {renderSection(materialProducts, 'Materials', <Layers  className="w-3.5 h-3.5 text-primary-400" />)}
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* ── Tab: Stock Activity ── */}
+      {activeTab === 'activity' && (
+        <div className="flex-1 flex flex-col overflow-hidden bg-white mx-6 my-4 border border-neutral-200 rounded-xl">
+          <div className="flex-shrink-0 p-4 border-b border-neutral-100 flex flex-wrap gap-2 items-center justify-between">
+            <h3 className="font-bold text-sm text-neutral-700">Stock Activity Log</h3>
+            <div className="flex flex-wrap gap-2">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-neutral-400 pointer-events-none" />
+                <input type="text" value={actSearch} onChange={e => setActSearch(e.target.value)}
+                  placeholder="Search item, reason..."
+                  className="pl-8 pr-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 w-44" />
+              </div>
+              <select value={actFilterType} onChange={e => setActFilterType(e.target.value)}
+                className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none">
+                <option value="">All Types</option>
+                <option value="sale">Sale</option>
+                <option value="adjustment_add">Stock In</option>
+                <option value="adjustment_remove">Stock Out</option>
+              </select>
+              <input type="date" value={actFilterFrom} onChange={e => setActFilterFrom(e.target.value)}
+                className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none" />
+              <input type="date" value={actFilterTo} onChange={e => setActFilterTo(e.target.value)}
+                className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none" />
+              {(actSearch || actFilterType || actFilterFrom || actFilterTo) && (
+                <button onClick={() => { setActSearch(''); setActFilterType(''); setActFilterFrom(''); setActFilterTo(''); }}
+                  className="text-xs text-neutral-400 hover:text-neutral-600">Clear</button>
+              )}
+            </div>
+          </div>
+          <div className="flex-1 overflow-auto">
+            {movementsLoading ? (
+              <div className="flex items-center justify-center h-full">
+                <div className="animate-spin w-7 h-7 border-2 border-primary-600 border-t-transparent rounded-full" />
+              </div>
+            ) : (() => {
+              const filtered = movements.filter(m => {
+                const q = actSearch.toLowerCase();
+                if (q && !m.product_name?.toLowerCase().includes(q) && !(m.reason || '').toLowerCase().includes(q)) return false;
+                if (actFilterType && m.movement_type !== actFilterType) return false;
+                if (actFilterFrom && new Date(m.created_at) < new Date(actFilterFrom)) return false;
+                if (actFilterTo && new Date(m.created_at) > new Date(actFilterTo + 'T23:59:59')) return false;
+                return true;
+              });
+              if (filtered.length === 0) return (
+                <div className="flex items-center justify-center h-full text-sm text-neutral-400">
+                  {movements.length === 0 ? 'No activity yet.' : 'No records match.'}
                 </div>
-              ) : (
+              );
+              return (
                 <table className="w-full text-sm">
                   <thead className="border-b border-neutral-100 sticky top-0 bg-white z-10">
                     <tr>
                       <th className="text-left px-5 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Item</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Color</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Size</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Unit</th>
-                      <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Stock</th>
-                      <th className="text-center px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Status</th>
-                      <th className="text-center px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Actions</th>
+                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Type</th>
+                      <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Qty</th>
+                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Date</th>
+                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Reason</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-50">
-                    {filteredItems.map(p => {
-                      const isOut = p.stock_quantity <= 0;
-                      const isLow = !isOut && p.stock_quantity <= LOW_STOCK;
+                    {filtered.map(m => {
+                      const meta = movementMeta(m.movement_type);
+                      const Icon = meta.Icon;
                       return (
-                        <tr key={p.id} className="hover:bg-neutral-50 transition-colors">
-                          <td className="px-5 py-3 font-medium text-neutral-800">{p.name}</td>
-                          <td className="px-4 py-3 text-neutral-500">{p.color || '—'}</td>
-                          <td className="px-4 py-3 text-neutral-500">{p.size || '—'}</td>
-                          <td className="px-4 py-3 text-neutral-400 text-xs font-medium">{p.unit || 'pcs'}</td>
-                          <td className="px-4 py-3 text-right font-semibold">
-                            <span className={isOut ? 'text-danger-500' : isLow ? 'text-amber-500' : 'text-neutral-700'}>
-                              {p.stock_quantity}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-center">
-                            {isOut ? (
-                              <Badge color="danger" icon={<AlertTriangle className="w-3 h-3" />}>Out</Badge>
-                            ) : isLow ? (
-                              <Badge color="warning" icon={<AlertTriangle className="w-3 h-3" />}>Low</Badge>
-                            ) : (
-                              <Badge color="success" icon={<Check className="w-3 h-3" />}>OK</Badge>
-                            )}
+                        <tr key={m.id} className="hover:bg-neutral-50 transition-colors">
+                          <td className="px-5 py-3">
+                            <p className="font-medium text-neutral-800">{m.product_name}</p>
+                            {m.color && <p className="text-xs text-neutral-400">{m.color}</p>}
                           </td>
                           <td className="px-4 py-3">
-                            <div className="flex items-center justify-center gap-1">
-                              <button onClick={() => openEdit(p)} className="p-1.5 rounded-lg text-neutral-300 hover:text-primary-600 hover:bg-primary-50 transition-all" title="Edit">
-                                <Edit2 className="w-4 h-4" />
-                              </button>
-                              <button onClick={() => setDeleteConfirm(p)} className="p-1.5 rounded-lg text-neutral-300 hover:text-danger-500 hover:bg-danger-500/10 transition-all" title="Delete">
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
+                            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${meta.bg} ${meta.color}`}>
+                              <Icon className="w-3 h-3" />{meta.label}
+                            </span>
                           </td>
+                          <td className={`px-4 py-3 text-right font-bold ${Number(m.quantity_change) > 0 ? 'text-secondary-500' : 'text-danger-500'}`}>
+                            {Number(m.quantity_change) > 0 ? '+' : ''}{Number(m.quantity_change)}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-neutral-400 whitespace-nowrap">
+                            {new Date(m.created_at).toLocaleString('en-KE', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-neutral-500">{m.reason || m.reference || '—'}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
-              )}
-            </div>
+              );
+            })()}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* ══ PRICES TAB ══ */}
-        {activeTab === 'prices' && (
-          <div className="flex flex-col h-full overflow-hidden">
-            <div className="flex-1 overflow-auto mx-6 my-4 bg-white border border-neutral-200 rounded-xl">
-              {loading ? (
-                <div className="flex items-center justify-center h-full">
-                  <div className="animate-spin w-8 h-8 border-2 border-primary-600 border-t-transparent rounded-full" />
-                </div>
-              ) : (
-                <table className="w-full text-sm">
-                  <thead className="border-b border-neutral-100 sticky top-0 bg-white z-10">
-                    <tr>
-                      <th className="text-left px-5 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Item</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Category</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Color</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Size</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Unit</th>
-                      <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Price</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-neutral-50">
-                    {products.map(p => (
-                      <tr key={p.id} className="hover:bg-neutral-50 transition-colors">
-                        <td className="px-5 py-3 font-medium text-neutral-800">{p.name}</td>
-                        <td className="px-4 py-3 text-neutral-500 text-xs">{p.category}</td>
-                        <td className="px-4 py-3 text-neutral-500">{p.color || '—'}</td>
-                        <td className="px-4 py-3 text-neutral-500">{p.size || '—'}</td>
-                        <td className="px-4 py-3 text-neutral-400 text-xs font-medium">{p.unit || 'pcs'}</td>
-                        <td className="px-4 py-3 text-right font-semibold text-neutral-800">{formatCurrency(p.price)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ══ STOCK MANAGEMENT TAB ══ */}
-        {activeTab === 'stock' && (
-          <div className="flex h-full overflow-hidden gap-0">
-            {/* Left: forms */}
-            <div className="w-80 flex-shrink-0 overflow-y-auto p-4 space-y-4 border-r border-neutral-200 bg-white">
-
-              {/* Add Stock (In) */}
-              <div className="border border-neutral-200 rounded-xl overflow-hidden">
-                <div className="flex items-center gap-2 px-4 py-3 bg-neutral-50 border-b border-neutral-200">
-                  <ArrowDownRight className="w-4 h-4 text-secondary-500" />
-                  <span className="text-sm font-bold text-neutral-700">Add Stock (In)</span>
-                </div>
-                <div className="p-4 space-y-3">
-                  <Field label="Item">
-                    <SelectBox
-                      value={inItem}
-                      onChange={(v) => { setInItem(v); setInColor(''); setInSize(''); }}
-                      options={distinctNames(products)}
-                      placeholder="Select item..."
-                    />
-                  </Field>
-                  <Field label="Color">
-                    <SelectBox
-                      value={inColor}
-                      onChange={(v) => { setInColor(v); setInSize(''); }}
-                      options={inColors}
-                      placeholder={inItem ? 'Select color...' : 'Select item first'}
-                      disabled={!inItem || inColors.length === 0}
-                    />
-                  </Field>
-                  <Field label="Size">
-                    <SelectBox
-                      value={inSize}
-                      onChange={setInSize}
-                      options={inSizes}
-                      placeholder={inColor ? (inSizes.length ? 'Select size...' : 'No sizes') : 'Select color first'}
-                      disabled={!inColor || inSizes.length === 0}
-                    />
-                  </Field>
-
-                  {inProduct && (
-                    <div className="px-3 py-2 bg-secondary-50 rounded-lg border border-secondary-100 text-xs text-secondary-700">
-                      Current stock: <span className="font-bold">{inProduct.stock_quantity} {inProduct.unit || 'pcs'}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <Field label="Quantity">
-                      <input
-                        type="number" min="0.01" step="0.01"
-                        value={inQty}
-                        onChange={(e) => setInQty(e.target.value)}
-                        placeholder="0"
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
-                      />
-                    </Field>
-                    <Field label="Reason">
-                      <select
-                        value={inReason}
-                        onChange={(e) => setInReason(e.target.value)}
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 bg-white"
-                      >
-                        {IN_REASONS.map(r => <option key={r}>{r}</option>)}
-                      </select>
-                    </Field>
-                  </div>
-
-                  {inError && <p className="text-xs text-danger-500">{inError}</p>}
-
-                  <button
-                    onClick={handleStockIn}
-                    disabled={inSaving || !isAdmin}
-                    className="w-full py-2.5 bg-secondary-500 text-white text-sm font-semibold rounded-xl hover:bg-secondary-600 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-                  >
-                    {inSaving ? 'Adding...' : 'Add to Inventory'}
-                  </button>
-                  {!isAdmin && <p className="text-xs text-center text-neutral-400">Admin only</p>}
-                </div>
-              </div>
-
-              {/* Deduct Stock (Out) */}
-              <div className="border border-neutral-200 rounded-xl overflow-hidden">
-                <div className="flex items-center gap-2 px-4 py-3 bg-neutral-50 border-b border-neutral-200">
-                  <ArrowUpRight className="w-4 h-4 text-danger-500" />
-                  <span className="text-sm font-bold text-neutral-700">Deduct Stock (Out)</span>
-                </div>
-                <div className="p-4 space-y-3">
-                  <Field label="Item">
-                    <SelectBox
-                      value={outItem}
-                      onChange={(v) => { setOutItem(v); setOutColor(''); setOutSize(''); }}
-                      options={distinctNames(products)}
-                      placeholder="Select item..."
-                    />
-                  </Field>
-                  <Field label="Color">
-                    <SelectBox
-                      value={outColor}
-                      onChange={(v) => { setOutColor(v); setOutSize(''); }}
-                      options={outColors}
-                      placeholder={outItem ? 'Select color...' : 'Select item first'}
-                      disabled={!outItem || outColors.length === 0}
-                    />
-                  </Field>
-                  <Field label="Size">
-                    <SelectBox
-                      value={outSize}
-                      onChange={setOutSize}
-                      options={outSizes}
-                      placeholder={outColor ? (outSizes.length ? 'Select size...' : 'No sizes') : 'Select color first'}
-                      disabled={!outColor || outSizes.length === 0}
-                    />
-                  </Field>
-
-                  {outProduct && (
-                    <div className="px-3 py-2 bg-danger-50 rounded-lg border border-danger-100 text-xs text-danger-600">
-                      Current stock: <span className="font-bold">{outProduct.stock_quantity} {outProduct.unit || 'pcs'}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <Field label="Quantity">
-                      <input
-                        type="number" min="0.01" step="0.01"
-                        value={outQty}
-                        onChange={(e) => setOutQty(e.target.value)}
-                        placeholder="0"
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
-                      />
-                    </Field>
-                    <Field label="Reason">
-                      <select
-                        value={outReason}
-                        onChange={(e) => setOutReason(e.target.value)}
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 bg-white"
-                      >
-                        {OUT_REASONS.map(r => <option key={r}>{r}</option>)}
-                      </select>
-                    </Field>
-                  </div>
-
-                  {outError && <p className="text-xs text-danger-500">{outError}</p>}
-
-                  <button
-                    onClick={handleStockOut}
-                    disabled={outSaving || !isAdmin}
-                    className="w-full py-2.5 bg-danger-500 text-white text-sm font-semibold rounded-xl hover:bg-danger-600 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-                  >
-                    {outSaving ? 'Deducting...' : 'Deduct from Inventory'}
-                  </button>
-                  {!isAdmin && <p className="text-xs text-center text-neutral-400">Admin only</p>}
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Recent Stock Activity */}
-            <div className="flex-1 flex flex-col overflow-hidden bg-white">
-              <div className="flex-shrink-0 px-6 py-4 border-b border-neutral-100">
-                <h3 className="font-heading font-bold text-base text-neutral-800">Recent Stock Activity</h3>
-              </div>
-              <div className="flex-1 overflow-auto">
-                {movementsLoading ? (
-                  <div className="flex items-center justify-center h-full">
-                    <div className="animate-spin w-7 h-7 border-2 border-primary-600 border-t-transparent rounded-full" />
-                  </div>
-                ) : movements.length === 0 ? (
-                  <div className="flex items-center justify-center h-full text-sm text-neutral-400">
-                    No stock movements recorded yet.
-                  </div>
-                ) : (
-                  <table className="w-full text-sm">
-                    <thead className="border-b border-neutral-100 sticky top-0 bg-white z-10">
-                      <tr>
-                        <th className="text-left px-6 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Item & Variant</th>
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Type</th>
-                        <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Qty</th>
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Date</th>
-                        <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Reason</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-neutral-50">
-                      {movements.map(m => {
-                        const meta = movementMeta(m.movement_type);
-                        const Icon = meta.Icon;
-                        const isPos = Number(m.quantity_change) > 0;
-                        return (
-                          <tr key={m.id} className="hover:bg-neutral-50 transition-colors">
-                            <td className="px-6 py-3">
-                              <p className="font-medium text-neutral-800">{m.product_name}</p>
-                              {m.color && <p className="text-xs text-neutral-400">{m.color}</p>}
-                            </td>
-                            <td className="px-4 py-3">
-                              <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${meta.bg} ${meta.color}`}>
-                                <Icon className="w-3 h-3" />
-                                {meta.label}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-right font-bold">
-                              <span className={isPos ? 'text-secondary-500' : 'text-danger-500'}>
-                                {isPos ? '+' : ''}{Number(m.quantity_change)}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-xs text-neutral-400 whitespace-nowrap">
-                              {new Date(m.created_at).toLocaleString('en-KE', {
-                                day: '2-digit', month: 'short', year: 'numeric',
-                                hour: '2-digit', minute: '2-digit',
-                              })}
-                            </td>
-                            <td className="px-4 py-3 text-xs text-neutral-500 max-w-[180px] truncate">
-                              {m.reason || m.reference || '—'}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ══ FACTORY PRODUCTION TAB ══ */}
-        {activeTab === 'factory' && (
-          <div className="flex flex-col items-center justify-center h-full text-neutral-400">
-            <Package className="w-14 h-14 mb-3 opacity-20" />
-            <p className="font-semibold text-neutral-500 text-base">Factory Production</p>
-            <p className="text-sm mt-1">This module is coming soon.</p>
-          </div>
-        )}
-      </div>
-
-      {/* ── Add/Edit Product Modal ── */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
+      {/* ── Add Item Modal ── */}
+      {showAddItem && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm p-4 pt-8 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg mb-8">
             <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200">
-              <h2 className="font-heading font-bold text-lg text-neutral-800">
-                {editProduct ? 'Edit Item' : 'Add Item'}
-              </h2>
-              <button onClick={() => setShowModal(false)} className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100 transition-all">
+              <h2 className="font-heading font-bold text-lg text-neutral-800">Add Item</h2>
+              <button onClick={() => { setShowAddItem(false); resetAddItem(); }} className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="px-6 py-5 space-y-4">
-              <Field label="Product Name *">
-                <input type="text" value={form.name} onChange={e => setForm({...form, name: e.target.value})}
-                  className="input-field" placeholder="e.g. Derrick Material" />
+              <div>
+                <label className="text-xs font-semibold text-neutral-600 mb-1.5 block">Category *</label>
+                <div className="flex gap-2">
+                  {[
+                    { val: false, label: 'Item',     desc: 'Sold by pieces/rolls/units' },
+                    { val: true,  label: 'Material', desc: 'Sold in meters, stocked in rolls' },
+                  ].map(({ val, label, desc }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        setAiIsMaterial(val);
+                        if (val) setAiUnit('m');
+                        else if (aiUnit === 'm') setAiUnit('pcs');
+                      }}
+                      className={`flex-1 py-2.5 px-3 rounded-xl border-2 text-left transition-all ${
+                        aiIsMaterial === val
+                          ? 'border-primary-600 bg-primary-50'
+                          : 'border-neutral-200 hover:border-neutral-300'
+                      }`}
+                    >
+                      <p className={`text-sm font-semibold ${aiIsMaterial === val ? 'text-primary-700' : 'text-neutral-700'}`}>{label}</p>
+                      <p className={`text-xs mt-0.5 ${aiIsMaterial === val ? 'text-primary-500' : 'text-neutral-400'}`}>{desc}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Field label="Item Name *">
+                <SearchableSelect value={aiName} onChange={setAiName}
+                  options={distinctNames(products)} placeholder="e.g. Sewing Thread" allowCustom />
               </Field>
+
+              {/* Color + Color Code */}
               <div className="grid grid-cols-2 gap-3">
-                <Field label="SKU">
-                  <input type="text" value={form.sku} onChange={e => setForm({...form, sku: e.target.value})}
-                    className="input-field" placeholder="DM-GRN-001" />
+                <Field label="Colour">
+                  <SearchableSelect value={aiColor} onChange={setAiColor}
+                    options={distinctColors(products)} placeholder="e.g. Black" allowCustom />
                 </Field>
-                <Field label="Category">
-                  <select value={form.category} onChange={e => setForm({...form, category: e.target.value})} className="input-field">
-                    {CATEGORIES.map(c => <option key={c}>{c}</option>)}
-                  </select>
+                <Field label="Colour Code (optional)">
+                  <input type="text" value={aiColorCode} onChange={e => setAiColorCode(e.target.value)}
+                    placeholder="e.g. 549"
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                 </Field>
               </div>
+
+              {/* Size + Price + Unit */}
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Color">
-                  <input type="text" value={form.color} onChange={e => setForm({...form, color: e.target.value})}
-                    className="input-field" placeholder="e.g. Green" />
-                </Field>
-                <Field label="Size">
-                  <input type="text" value={form.size} onChange={e => setForm({...form, size: e.target.value})}
-                    className="input-field" placeholder="e.g. 50m, L, XL" />
-                </Field>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
+                {!aiIsMaterial && (
+                  <Field label="Size (optional)">
+                    <input type="text" value={aiSize} onChange={e => setAiSize(e.target.value)}
+                      placeholder="e.g. 24, L"
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                  </Field>
+                )}
                 <Field label="Price (Ksh) *">
-                  <input type="number" min="0" step="0.01" value={form.price}
-                    onChange={e => setForm({...form, price: e.target.value})}
-                    className="input-field" placeholder="0.00" />
+                  <input type="number" min="0" step="0.01" value={aiPrice} onChange={e => setAiPrice(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                 </Field>
-                <Field label="Unit">
-                  <select value={form.unit} onChange={e => setForm({...form, unit: e.target.value})} className="input-field">
-                    {UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
-                  </select>
-                </Field>
+                {!aiIsMaterial && (
+                  <Field label="Unit">
+                    <select value={aiUnit} onChange={e => setAiUnit(e.target.value)}
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                      {UNITS.map(u => <option key={u}>{u}</option>)}
+                    </select>
+                  </Field>
+                )}
               </div>
-              {!editProduct && (
-                <Field label="Initial Stock Quantity">
-                  <input type="number" min="0" value={form.stock_quantity}
-                    onChange={e => setForm({...form, stock_quantity: e.target.value})}
-                    className="input-field" placeholder="0" />
+
+              {/* Non-material: initial stock */}
+              {!aiIsMaterial && (
+                <Field label="Initial Stock">
+                  <input type="number" min="0" step="0.01" value={aiStock} onChange={e => setAiStock(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                 </Field>
               )}
-              {formError && <div className="p-3 bg-danger-500/10 text-danger-500 text-sm rounded-lg">{formError}</div>}
+
+              {/* Material: multi-roll entry */}
+              {aiIsMaterial && (() => {
+                const isFleeceItem = aiName.toLowerCase().includes('fleece material');
+                return (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">Rolls (optional)</p>
+
+                    {/* Column headers */}
+                    <div className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
+                      <div />
+                      <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
+                      <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">
+                        kg{isFleeceItem ? '' : ' (opt.)'}
+                      </p>
+                      <div />
+                    </div>
+
+                    {/* Roll rows */}
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                      {aiRolls.map((roll, idx) => (
+                        <div key={idx} className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
+                          <span className="text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
+                          <input
+                            type="number" min="0" step="0.1"
+                            value={roll.meters}
+                            onChange={e => updateAiRoll(idx, 'meters', e.target.value)}
+                            placeholder="0.0"
+                            className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                          />
+                          <input
+                            type="number" min="0" step="0.1"
+                            value={roll.kg}
+                            onChange={e => updateAiRoll(idx, 'kg', e.target.value)}
+                            placeholder="0.0"
+                            className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                          />
+                          <button type="button" onClick={() => removeAiRoll(idx)}
+                            className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button type="button" onClick={addAiRoll}
+                      className="w-full py-2 border border-dashed border-neutral-300 rounded-xl text-sm font-medium text-neutral-500 hover:border-primary-400 hover:text-primary-600 hover:bg-primary-50 transition-all flex items-center justify-center gap-1.5">
+                      <Plus className="w-3.5 h-3.5" /> Add Roll
+                    </button>
+
+                    {aiRolls.some(r => Number(r.meters) > 0) && (
+                      <div className="px-3 py-2 bg-secondary-50 border border-secondary-100 rounded-lg text-xs text-secondary-700 flex items-center justify-between">
+                        <span>Total</span>
+                        <span className="font-bold">
+                          {aiRolls.filter(r => Number(r.meters) > 0).length} roll{aiRolls.filter(r => Number(r.meters) > 0).length !== 1 ? 's' : ''} ·{' '}
+                          {aiRolls.reduce((s, r) => s + (Number(r.meters) || 0), 0).toFixed(1)} m
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              {aiError && <p className="text-sm text-danger-500">{aiError}</p>}
               <div className="flex gap-2 pt-1">
-                <button onClick={() => setShowModal(false)}
-                  className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50 transition-all">
-                  Cancel
+                <button onClick={() => { setShowAddItem(false); resetAddItem(); }}
+                  className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50">Cancel</button>
+                <button onClick={handleAddItem} disabled={aiSaving}
+                  className="flex-1 py-2.5 bg-primary-600 text-white font-semibold rounded-xl hover:bg-primary-700 disabled:opacity-60 transition-all">
+                  {aiSaving ? 'Adding...' : 'Add Item'}
                 </button>
-                <button onClick={handleSave} disabled={saving}
-                  className="flex-1 py-2.5 bg-primary-600 text-white font-semibold rounded-xl hover:bg-primary-700 disabled:opacity-60 transition-all shadow-btn-primary">
-                  {saving ? 'Saving...' : editProduct ? 'Save Changes' : 'Add Item'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Add Stock Modal ── */}
+      {showAddStock && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm p-4 pt-8 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg mb-8">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200">
+              <h2 className="font-heading font-bold text-lg text-neutral-800">Add Stock</h2>
+              <button onClick={() => { setShowAddStock(false); setAsProduct(null); resetAsRolls(); setAsVariant(null); setAsQty(''); setAsReason('Purchase'); }} className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="px-6 py-5 space-y-4">
+
+              {/* Item / Material type selector */}
+              <Field label="Material Type">
+                <SearchableSelect
+                  value={asProduct?.name || ''}
+                  onChange={name => {
+                    const p = products.find(x => x.name === name);
+                    setAsProduct(p || null);
+                    setAsVariant(null);
+                    resetAsRolls();
+                  }}
+                  options={[
+                    ...products.filter(p => p.is_material).map(p => p.name),
+                    ...products.filter(p => !p.is_material).map(p => p.name),
+                  ]}
+                  placeholder="Search material or item..."
+                />
+              </Field>
+
+              {/* Material flow */}
+              {asProduct && isMaterialProduct && (
+                <>
+                  {/* Colour + Colour code */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Colour">
+                      <select value={asColor} onChange={e => {
+                        const color = e.target.value;
+                        setAsColor(color);
+                        // Auto-fill color_code from variant if available
+                        const v = asProduct.variants?.find(x => x.color === color);
+                        setAsColorCode(v?.color_code || '');
+                        setAsRolls([{ kg: '', meters: '' }]);
+                      }}
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                        <option value="">Select colour...</option>
+                        {(asProduct.variants || []).map(v => (
+                          <option key={v.id} value={v.color}>{v.color}</option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Colour Code (optional)">
+                      <input type="text" value={asColorCode} onChange={e => setAsColorCode(e.target.value)}
+                        placeholder="e.g. 549"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                    </Field>
+                  </div>
+
+                  {asColor && (
+                    <div className="space-y-2">
+                      {/* Roll headers */}
+                      <div className="grid gap-2" style={{ gridTemplateColumns: '3rem 1fr 1fr 1.5rem' }}>
+                        <div />
+                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
+                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">
+                          kg{isFleece ? '' : ' (opt.)'}
+                        </p>
+                        <div />
+                      </div>
+
+                      {/* Roll rows */}
+                      <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                        {asRolls.map((roll, idx) => (
+                          <div key={idx} className="grid items-center gap-2" style={{ gridTemplateColumns: '3rem 1fr 1fr 1.5rem' }}>
+                            <span className="text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
+                            <input
+                              type="number" min="0" step="0.1"
+                              value={roll.meters}
+                              onChange={e => updateRoll(idx, 'meters', e.target.value)}
+                              placeholder="0.0"
+                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                            />
+                            <input
+                              type="number" min="0" step="0.1"
+                              value={roll.kg}
+                              onChange={e => updateRoll(idx, 'kg', e.target.value)}
+                              placeholder="0.0"
+                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                            />
+                            <button type="button" onClick={() => removeRoll(idx)}
+                              className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <button type="button" onClick={addRoll}
+                        className="w-full py-2 border border-dashed border-neutral-300 rounded-xl text-sm font-medium text-neutral-500 hover:border-primary-400 hover:text-primary-600 hover:bg-primary-50 transition-all flex items-center justify-center gap-1.5">
+                        <Plus className="w-3.5 h-3.5" /> Add Roll
+                      </button>
+
+                      {asRolls.some(r => Number(r.meters) > 0) && (
+                        <div className="px-3 py-2 bg-secondary-50 border border-secondary-100 rounded-lg text-xs text-secondary-700 flex items-center justify-between">
+                          <span>Total</span>
+                          <span className="font-bold">
+                            {asRolls.filter(r => Number(r.meters) > 0).length} roll{asRolls.filter(r => Number(r.meters) > 0).length !== 1 ? 's' : ''} ·{' '}
+                            {asRolls.reduce((s, r) => s + (Number(r.meters) || 0), 0).toFixed(1)} m
+                            {isFleece && asRolls.some(r => Number(r.kg) > 0) && ` · ${asRolls.reduce((s, r) => s + (Number(r.kg) || 0), 0).toFixed(1)} kg`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Non-material flow: variant + quantity */}
+              {asProduct && !isMaterialProduct && (
+                <>
+                  <Field label="Variant">
+                    <select value={asVariant?.id || ''} onChange={e => {
+                      const v = asVariants.find(x => x.id === Number(e.target.value));
+                      setAsVariant(v || null);
+                    }}
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                      <option value="">Select variant...</option>
+                      {asVariants.map(v => (
+                        <option key={v.id} value={v.id}>{variantLabel(v)} — {formatCurrency(v.price)} · stock: {v.stock_quantity}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  {asVariant && (
+                    <div className="px-3 py-2 bg-secondary-50 rounded-lg border border-secondary-100 text-xs text-secondary-700 flex items-center justify-between">
+                      <span>Current stock</span>
+                      <span className="font-bold">{asVariant.stock_quantity} {asVariant.unit || asProduct?.unit}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Quantity">
+                      <input type="number" min="0.01" step="0.01" value={asQty} onChange={e => setAsQty(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                    </Field>
+                    <Field label="Reason">
+                      <select value={asReason} onChange={e => setAsReason(e.target.value)}
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                        {['Purchase', 'Return', 'Adjustment', 'Other'].map(r => <option key={r}>{r}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                </>
+              )}
+
+              {asError && <p className="text-sm text-danger-500">{asError}</p>}
+              <div className="flex gap-2 pt-1">
+                <button onClick={() => { setShowAddStock(false); setAsProduct(null); resetAsRolls(); setAsVariant(null); setAsQty(''); setAsReason('Purchase'); }}
+                  className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50">Cancel</button>
+                <button onClick={handleAddStock} disabled={asSaving}
+                  className="flex-1 py-2.5 bg-secondary-500 text-white font-semibold rounded-xl hover:bg-secondary-600 disabled:opacity-60 transition-all">
+                  {(() => {
+                    if (asSaving) return 'Saving...';
+                    if (!isMaterialProduct) return 'Add Stock';
+                    const n = asRolls.filter(r => Number(r.meters) > 0).length;
+                    return n > 0 ? `Save ${n} Roll${n !== 1 ? 's' : ''}` : 'Save Rolls';
+                  })()}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Edit Variant Modal ── */}
+      {editVariant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200">
+              <h2 className="font-heading font-bold text-lg text-neutral-800">Edit Variant</h2>
+              <button onClick={() => setEditVariant(null)} className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="px-6 py-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Colour">
+                  <input type="text" value={evColor} onChange={e => setEvColor(e.target.value)}
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                </Field>
+                <Field label="Colour Code (optional)">
+                  <input type="text" value={evColorCode} onChange={e => setEvColorCode(e.target.value)}
+                    placeholder="e.g. 549"
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Size">
+                  <input type="text" value={evSize} onChange={e => setEvSize(e.target.value)}
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                </Field>
+                <Field label="Price (Ksh) *">
+                  <input type="number" min="0" step="0.01" value={evPrice} onChange={e => setEvPrice(e.target.value)}
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                </Field>
+              </div>
+              <Field label="Stock">
+                <input type="number" min="0" step="0.01" value={evStock} onChange={e => setEvStock(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+              </Field>
+              {evError && <p className="text-sm text-danger-500">{evError}</p>}
+              <div className="flex gap-2 pt-1">
+                <button onClick={() => setEditVariant(null)}
+                  className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50">Cancel</button>
+                <button onClick={handleEditVariant} disabled={evSaving}
+                  className="flex-1 py-2.5 bg-primary-600 text-white font-semibold rounded-xl hover:bg-primary-700 disabled:opacity-60 transition-all">
+                  {evSaving ? 'Saving...' : 'Save'}
                 </button>
               </div>
             </div>
@@ -743,29 +967,29 @@ export default function InventoryView({ currentUser }) {
 
       {/* ── Delete Confirm ── */}
       {deleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm mx-4 p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-full bg-danger-500/10 flex items-center justify-center">
                 <Trash2 className="w-5 h-5 text-danger-500" />
               </div>
               <div>
-                <h3 className="font-heading font-bold text-neutral-800">Delete Item</h3>
+                <h3 className="font-heading font-bold text-neutral-800">
+                  {deleteConfirm.type === 'product' ? 'Delete Item' : 'Delete Variant'}
+                </h3>
                 <p className="text-sm text-neutral-500 mt-0.5">This cannot be undone.</p>
               </div>
             </div>
             <p className="text-sm text-neutral-600 mb-5">
-              Delete <span className="font-semibold">{deleteConfirm.name}</span>?
+              {deleteConfirm.type === 'product'
+                ? <>Delete <strong>{deleteConfirm.item.name}</strong> and all its variants?</>
+                : <>Delete variant <strong>{variantLabel(deleteConfirm.item)}</strong>?</>}
             </p>
             <div className="flex gap-2">
               <button onClick={() => setDeleteConfirm(null)}
-                className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50 transition-all">
-                Cancel
-              </button>
-              <button onClick={() => handleDelete(deleteConfirm.id)}
-                className="flex-1 py-2.5 bg-danger-500 text-white font-semibold rounded-xl hover:bg-danger-600 transition-all">
-                Delete
-              </button>
+                className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50">Cancel</button>
+              <button onClick={handleDelete}
+                className="flex-1 py-2.5 bg-danger-500 text-white font-semibold rounded-xl hover:bg-danger-600 transition-all">Delete</button>
             </div>
           </div>
         </div>
@@ -774,27 +998,7 @@ export default function InventoryView({ currentUser }) {
   );
 }
 
-// ── Shared sub-components ──
-
-function SelectBox({ value, onChange, options, placeholder, disabled, allowAll }) {
-  return (
-    <div className="relative">
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled}
-        className={`w-full appearance-none px-3 py-2 pr-8 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 bg-white transition-all ${
-          disabled ? 'text-neutral-300 cursor-not-allowed bg-neutral-50' : 'text-neutral-700 cursor-pointer'
-        }`}
-      >
-        <option value="">{placeholder}</option>
-        {allowAll && value && <option value="">— Clear —</option>}
-        {options.map(o => <option key={o} value={o}>{o}</option>)}
-      </select>
-      <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
-    </div>
-  );
-}
+// ── Sub-components ────────────────────────────────────────────────────────────
 
 function Field({ label, children }) {
   return (
@@ -805,15 +1009,51 @@ function Field({ label, children }) {
   );
 }
 
-function Badge({ color, icon, children }) {
-  const colors = {
-    danger:  'bg-danger-500/10 text-danger-500',
-    warning: 'bg-amber-500/10 text-amber-500',
-    success: 'bg-secondary-500/10 text-secondary-500',
-  };
+function SearchableSelect({ value, onChange, options, placeholder, allowCustom = false }) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen]   = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const h = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, []);
+
+  const inputVal  = allowCustom ? value : (open ? query : (value || ''));
+  const searchTerm = allowCustom ? value : query;
+  const filtered  = options.filter(o => o.toLowerCase().includes((searchTerm || '').toLowerCase()));
+
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${colors[color]}`}>
-      {icon}{children}
-    </span>
+    <div ref={ref} className="relative">
+      <div className="relative flex items-center">
+        <Search className="absolute left-2.5 w-3.5 h-3.5 text-neutral-400 pointer-events-none" />
+        <input type="text" value={inputVal}
+          placeholder={(!allowCustom && value) ? value : placeholder}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            if (allowCustom) onChange(e.target.value); else setQuery(e.target.value);
+            setOpen(true);
+          }}
+          className="w-full pl-8 pr-7 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 bg-white text-neutral-700"
+        />
+        {value && (
+          <button onMouseDown={(e) => { e.stopPropagation(); onChange(''); setQuery(''); setOpen(false); }}
+            className="absolute right-2 p-0.5 rounded text-neutral-400 hover:text-neutral-700">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+      {open && filtered.length > 0 && (
+        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
+          {filtered.map(opt => (
+            <button key={opt} onMouseDown={() => { onChange(opt); setQuery(''); setOpen(false); }}
+              className={`w-full text-left px-3 py-2 text-sm hover:bg-primary-50 hover:text-primary-700 transition-colors ${opt === value ? 'bg-primary-50 text-primary-700 font-medium' : 'text-neutral-700'}`}>
+              {opt}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

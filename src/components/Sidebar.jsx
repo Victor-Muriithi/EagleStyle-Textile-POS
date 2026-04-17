@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, ShoppingCart, ClipboardList, Package, Settings, ChevronLeft, ChevronRight, Users, UserCog } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, ClipboardList, Package, Settings, ChevronLeft, ChevronRight, Users, UserCog, Warehouse } from 'lucide-react';
 
 const navItems = [
   { id: 'dashboard',    label: 'Dashboard',    icon: LayoutDashboard, adminOnly: false },
@@ -7,6 +7,7 @@ const navItems = [
   { id: 'transactions', label: 'Transactions', icon: ClipboardList,   adminOnly: false },
   { id: 'customers',    label: 'Customers',    icon: Users,           adminOnly: false },
   { id: 'inventory',    label: 'Inventory',    icon: Package,         adminOnly: false },
+  { id: 'warehouse',    label: 'Warehouse',    icon: Warehouse,       adminOnly: true  },
   { id: 'hr',           label: 'HR',           icon: UserCog,         adminOnly: true  },
   { id: 'settings',     label: 'Settings',     icon: Settings,        adminOnly: false },
 ];

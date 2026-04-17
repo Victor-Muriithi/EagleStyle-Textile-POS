@@ -11,6 +11,10 @@ import reportsRouter from './routes/reports.js';
 import authRouter from './routes/auth.js';
 import stockMovementsRouter from './routes/stock-movements.js';
 import customersRouter from './routes/customers.js';
+import materialLotsRouter from './routes/material-lots.js';
+import pieceStockRouter from './routes/piece-stock.js';
+import stockTransfersRouter from './routes/stock-transfers.js';
+import variantsRouter from './routes/variants.js';
 
 dotenv.config();
 
@@ -32,6 +36,10 @@ app.use('/api/reports', reportsRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/stock-movements', stockMovementsRouter);
 app.use('/api/customers', customersRouter);
+app.use('/api/material-lots', materialLotsRouter);
+app.use('/api/piece-stock', pieceStockRouter);
+app.use('/api/stock-transfers', stockTransfersRouter);
+app.use('/api/variants', variantsRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {

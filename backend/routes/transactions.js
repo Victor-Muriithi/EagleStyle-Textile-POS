@@ -40,7 +40,7 @@ router.post('/', async (req, res) => {
       tax_amount = frontendTax || 0;
       total = frontendTotal;
     } else {
-      const TAX_RATE = 0.08;
+      const TAX_RATE = 0.16;
       subtotal = 0;
       for (const item of items) subtotal += item.unit_price * item.quantity;
       tax_amount = Math.round(subtotal * TAX_RATE * 100) / 100;
@@ -71,29 +71,95 @@ router.post('/', async (req, res) => {
     // Insert items, update stock, and record stock movements
     for (const item of items) {
       const line_total = item.unit_price * item.quantity;
-      db.run(
-        `INSERT INTO transaction_items (transaction_id, product_id, quantity, unit_price, line_total)
-         VALUES (?, ?, ?, ?, ?)`,
-        [txnId, item.product_id, item.quantity, item.unit_price, line_total]
-      );
+      const itemColor = item.color || null;
+      const itemLocation = item.location || 'shop';
 
-      // Get current stock before deduction
-      const product = queryOne(db, 'SELECT stock_quantity FROM products WHERE id = ?', [item.product_id]);
-      const qty_before = product ? product.stock_quantity : 0;
-      const qty_after = Math.max(0, qty_before - item.quantity);
+      // Fetch stored product_name to persist in transaction item (history resilience)
+      const productRow = queryOne(db, 'SELECT name FROM products WHERE id = ?', [item.product_id]);
+      const storedName = productRow?.name || item.product_name || null;
 
       db.run(
-        `UPDATE products SET stock_quantity = ? WHERE id = ?`,
-        [qty_after, item.product_id]
+        `INSERT INTO transaction_items
+           (transaction_id, product_id, variant_id, product_name, quantity, unit_price, line_total, lot_id, color, size, location, sale_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [txnId, item.product_id, item.variant_id || null, storedName,
+         item.quantity, item.unit_price, line_total,
+         item.lot_id || null, itemColor, item.size || null, itemLocation, item.sale_mode || 'unit']
       );
 
-      // Record stock movement for audit trail
-      db.run(
-        `INSERT INTO stock_movements
-          (product_id, movement_type, quantity_change, quantity_before, quantity_after, reference, reason, performed_by)
-         VALUES (?, 'sale', ?, ?, ?, ?, 'Sale transaction', ?)`,
-        [item.product_id, -item.quantity, qty_before, qty_after, transaction_number, performed_by || 'cashier']
-      );
+      if (item.lot_id) {
+        // ── Specific lot deduction (legacy path) ──────────────────────────
+        const lot = queryOne(db, 'SELECT * FROM material_lots WHERE id = ?', [item.lot_id]);
+        if (lot) {
+          const newRemaining = Math.max(0, lot.remaining_meters - item.quantity);
+          const newStatus = newRemaining <= 0 ? 'depleted' : 'active';
+          db.run('UPDATE material_lots SET remaining_meters = ?, status = ? WHERE id = ?',
+            [newRemaining, newStatus, item.lot_id]);
+          db.run(
+            `INSERT INTO stock_movements
+               (product_id, movement_type, quantity_change, quantity_before, quantity_after, reference, reason, performed_by)
+             VALUES (?, 'sale', ?, ?, ?, ?, 'Material sale', ?)`,
+            [item.product_id, -item.quantity, lot.remaining_meters, newRemaining, transaction_number, performed_by || 'cashier']
+          );
+        }
+      } else if (item.is_material) {
+        // ── FIFO deduction across lots by color ───────────────────────────
+        const activeLots = queryAll(db,
+          `SELECT * FROM material_lots
+           WHERE product_id = ? AND color = ? AND status = 'active'
+           ORDER BY created_at ASC`,
+          [item.product_id, itemColor]
+        );
+        let toDeduct = item.quantity;
+        for (const lot of activeLots) {
+          if (toDeduct <= 0) break;
+          const take = Math.min(toDeduct, lot.remaining_meters);
+          const newRemaining = lot.remaining_meters - take;
+          const newStatus = newRemaining <= 0 ? 'depleted' : 'active';
+          db.run('UPDATE material_lots SET remaining_meters = ?, status = ? WHERE id = ?',
+            [newRemaining, newStatus, lot.id]);
+          db.run(
+            `INSERT INTO stock_movements
+               (product_id, movement_type, quantity_change, quantity_before, quantity_after, reference, reason, performed_by)
+             VALUES (?, 'sale', ?, ?, ?, ?, 'Material sale (FIFO)', ?)`,
+            [item.product_id, -take, lot.remaining_meters, newRemaining, transaction_number, performed_by || 'cashier']
+          );
+          toDeduct -= take;
+        }
+      } else if (item.variant_id) {
+        // ── New variant-based stock deduction ─────────────────────────────
+        const variant = queryOne(db, 'SELECT * FROM variants WHERE id = ?', [item.variant_id]);
+        if (variant) {
+          const qty_before = variant.stock_quantity;
+          const qty_after  = Math.max(0, qty_before - item.quantity);
+          db.run('UPDATE variants SET stock_quantity = ? WHERE id = ?', [qty_after, item.variant_id]);
+          db.run(
+            `INSERT INTO stock_movements
+               (product_id, movement_type, quantity_change, quantity_before, quantity_after, reference, reason, performed_by)
+             VALUES (?, 'sale', ?, ?, ?, ?, 'Sale transaction', ?)`,
+            [item.product_id, -item.quantity, qty_before, qty_after, transaction_number, performed_by || 'cashier']
+          );
+        }
+      } else {
+        // ── Legacy piece stock deduction (piece_stock table) ──────────────
+        const ps = queryOne(db,
+          'SELECT * FROM piece_stock WHERE product_id = ? AND location = ?',
+          [item.product_id, itemLocation]
+        );
+        if (ps) {
+          const newQty = Math.max(0, ps.quantity - item.quantity);
+          db.run(
+            'UPDATE piece_stock SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE product_id = ? AND location = ?',
+            [newQty, item.product_id, itemLocation]
+          );
+          db.run(
+            `INSERT INTO stock_movements
+               (product_id, movement_type, quantity_change, quantity_before, quantity_after, reference, reason, performed_by)
+             VALUES (?, 'sale', ?, ?, ?, ?, 'Sale transaction', ?)`,
+            [item.product_id, -item.quantity, ps.quantity, newQty, transaction_number, performed_by || 'cashier']
+          );
+        }
+      }
     }
 
     saveDb();
@@ -101,9 +167,17 @@ router.post('/', async (req, res) => {
     // Fetch complete transaction with items
     const transaction = queryOne(db, 'SELECT * FROM transactions WHERE id = ?', [txnId]);
     const txnItems = queryAll(db,
-      `SELECT ti.*, p.name as product_name, p.color, p.sku
+      `SELECT ti.*,
+              COALESCE(ti.product_name, p.name) as product_name,
+              COALESCE(ti.color, ml.color, v.color, p.color) as color,
+              COALESCE(ti.size, v.size) as size,
+              p.unit, p.is_material,
+              COALESCE(ti.location, 'shop') as location,
+              COALESCE(ti.sale_mode, 'unit') as sale_mode
        FROM transaction_items ti
-       JOIN products p ON ti.product_id = p.id
+       LEFT JOIN products p ON ti.product_id = p.id
+       LEFT JOIN variants v ON ti.variant_id = v.id
+       LEFT JOIN material_lots ml ON ti.lot_id = ml.id
        WHERE ti.transaction_id = ?`,
       [txnId]
     );
@@ -134,9 +208,17 @@ router.get('/:id', async (req, res) => {
     const transaction = queryOne(db, 'SELECT * FROM transactions WHERE id = ?', [Number(req.params.id)]);
     if (!transaction) return res.status(404).json({ error: 'Transaction not found' });
     const items = queryAll(db,
-      `SELECT ti.*, p.name as product_name, p.color, p.sku
+      `SELECT ti.*,
+              COALESCE(ti.product_name, p.name) as product_name,
+              COALESCE(ti.color, ml.color, v.color, p.color) as color,
+              COALESCE(ti.size, v.size) as size,
+              p.unit, p.is_material,
+              COALESCE(ti.location, 'shop') as location,
+              COALESCE(ti.sale_mode, 'unit') as sale_mode
        FROM transaction_items ti
-       JOIN products p ON ti.product_id = p.id
+       LEFT JOIN products p ON ti.product_id = p.id
+       LEFT JOIN variants v ON ti.variant_id = v.id
+       LEFT JOIN material_lots ml ON ti.lot_id = ml.id
        WHERE ti.transaction_id = ?`,
       [Number(req.params.id)]
     );

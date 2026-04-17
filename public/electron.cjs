@@ -40,6 +40,7 @@ async function startBackend() {
       DB_PATH: dbPath,
       PORT: '8765',
       NODE_ENV: 'production',
+      RESOURCES_PATH: process.resourcesPath,
     },
     stdio: 'pipe',
   });
@@ -67,11 +68,16 @@ async function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'Textile POS',
+    icon: path.join(__dirname, 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
     },
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainWindow.webContents.setZoomFactor(0.8);
   });
 
   if (isDev) {

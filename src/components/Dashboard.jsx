@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import {
-  TrendingUp, TrendingDown, Package, AlertTriangle, DollarSign, Eye,
+  TrendingUp, TrendingDown, Package, AlertTriangle, DollarSign, Eye, Layers,
+  FileText, Download, Printer, ChevronDown,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend,
 } from 'recharts';
-import { getReportSummary, getSalesTrend, getInventoryReport, getTopProducts } from '../utils/api';
+import { getReportSummary, getSalesTrend, getInventoryReport, getTopProducts, getMaterialStats, getDailyReport, getMonthlyReport } from '../utils/api';
 import { formatCurrency, getMonthLabel } from '../utils/formatter';
+import { downloadDailyReport, printDailyReport, downloadMonthlyReport, printMonthlyReport } from '../utils/reportPdf';
 
 const CHART_COLORS = ['#2563EB', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
 
@@ -16,7 +18,39 @@ export default function Dashboard() {
   const [salesTrend, setSalesTrend] = useState([]);
   const [inventory, setInventory] = useState(null);
   const [topProducts, setTopProducts] = useState([]);
+  const [materialStats, setMaterialStats] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  // Report generation
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const thisMonthStr = new Date().toISOString().slice(0, 7);
+  const [reportDate, setReportDate] = useState(todayStr);
+  const [reportMonth, setReportMonth] = useState(thisMonthStr);
+  const [reportLoading, setReportLoading] = useState(false);
+
+  const handleDailyReport = async (action) => {
+    setReportLoading(true);
+    try {
+      const data = await getDailyReport(reportDate);
+      action === 'print' ? await printDailyReport(data) : await downloadDailyReport(data);
+    } catch (err) {
+      console.error('Failed to generate daily report:', err);
+    } finally {
+      setReportLoading(false);
+    }
+  };
+
+  const handleMonthlyReport = async (action) => {
+    setReportLoading(true);
+    try {
+      const data = await getMonthlyReport(reportMonth);
+      action === 'print' ? await printMonthlyReport(data) : await downloadMonthlyReport(data);
+    } catch (err) {
+      console.error('Failed to generate monthly report:', err);
+    } finally {
+      setReportLoading(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -24,16 +58,18 @@ export default function Dashboard() {
 
   const loadData = async () => {
     try {
-      const [sum, trends, inv, top] = await Promise.all([
+      const [sum, trends, inv, top, matStats] = await Promise.all([
         getReportSummary(),
         getSalesTrend(),
         getInventoryReport(),
         getTopProducts(),
+        getMaterialStats(),
       ]);
       setSummary(sum);
       setSalesTrend(trends.map((t) => ({ ...t, label: getMonthLabel(t.month) })));
       setInventory(inv);
       setTopProducts(top);
+      setMaterialStats(matStats);
     } catch (err) {
       console.error('Failed to load dashboard:', err);
     } finally {
@@ -215,6 +251,56 @@ export default function Dashboard() {
         )}
       </div>
 
+      {/* Material Analytics */}
+      {materialStats && (
+        <div className="bg-white rounded-xl border border-neutral-200 p-5 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="font-heading font-bold text-base text-neutral-800 flex items-center gap-2">
+              <Layers className="w-4 h-4 text-primary-600" /> Material Stock — {getMonthLabel(materialStats.month)}
+            </h3>
+          </div>
+          {materialStats.meters_sold?.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs font-semibold text-neutral-400 uppercase tracking-wider border-b border-neutral-100">
+                    <th className="pb-3">Material</th>
+                    <th className="pb-3 text-right">Meters Sold</th>
+                    <th className="pb-3 text-right">Revenue</th>
+                    <th className="pb-3 text-right">Shop Lots</th>
+                    <th className="pb-3 text-right">Shop Remaining</th>
+                    <th className="pb-3 text-right">Warehouse Lots</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-100">
+                  {materialStats.meters_sold.map(row => {
+                    const shopLots = materialStats.active_lots?.filter(l => l.product_id === row.product_id && l.location === 'shop') || [];
+                    const warehouseLots = materialStats.active_lots?.filter(l => l.product_id === row.product_id && l.location === 'warehouse') || [];
+                    const shopRemaining = shopLots.reduce((s, l) => s + (l.total_remaining || 0), 0);
+                    return (
+                      <tr key={row.product_id} className="hover:bg-neutral-50">
+                        <td className="py-2.5 font-medium text-neutral-800">{row.product_name}</td>
+                        <td className="py-2.5 text-right text-primary-600 font-semibold">{row.meters_sold}m</td>
+                        <td className="py-2.5 text-right text-secondary-500 font-medium">{formatCurrency(row.revenue)}</td>
+                        <td className="py-2.5 text-right text-neutral-600">{shopLots.reduce((s, l) => s + (l.lot_count || 0), 0)}</td>
+                        <td className="py-2.5 text-right">
+                          <span className={`font-semibold ${shopRemaining <= 10 && shopRemaining > 0 ? 'text-amber-500' : shopRemaining <= 0 ? 'text-red-500' : 'text-neutral-700'}`}>
+                            {shopRemaining}m
+                          </span>
+                        </td>
+                        <td className="py-2.5 text-right text-neutral-500">{warehouseLots.reduce((s, l) => s + (l.lot_count || 0), 0)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-neutral-400 text-center py-8">No material lots added yet.</p>
+          )}
+        </div>
+      )}
+
       {/* Top Products */}
       <div className="bg-white rounded-xl border border-neutral-200 p-5">
         <h3 className="font-heading font-bold text-base text-neutral-800 mb-4">
@@ -253,6 +339,81 @@ export default function Dashboard() {
           </p>
         )}
       </div>
+
+      {/* ── Print Reports ───────────────────────────────────────────────── */}
+      <div className="bg-white rounded-xl border border-neutral-200 p-5 mt-6">
+        <div className="flex items-center gap-2 mb-5">
+          <FileText className="w-5 h-5 text-primary-600" />
+          <h3 className="font-heading font-bold text-base text-neutral-800">Print Reports</h3>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+
+          {/* Daily Report */}
+          <div className="border border-neutral-200 rounded-xl p-4">
+            <p className="text-sm font-semibold text-neutral-700 mb-3">Daily Report</p>
+            <div className="flex items-center gap-2 mb-3">
+              <label className="text-xs text-neutral-500 font-medium whitespace-nowrap">Date</label>
+              <input
+                type="date"
+                value={reportDate}
+                max={todayStr}
+                onChange={(e) => setReportDate(e.target.value)}
+                className="flex-1 px-3 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => handleDailyReport('download')}
+                disabled={reportLoading}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 border border-neutral-200 rounded-lg text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 transition-all"
+              >
+                <Download className="w-3.5 h-3.5" /> Download
+              </button>
+              <button
+                onClick={() => handleDailyReport('print')}
+                disabled={reportLoading}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-primary-600 text-white rounded-lg text-xs font-medium hover:bg-primary-700 disabled:opacity-50 transition-all"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+            </div>
+          </div>
+
+          {/* Monthly Report */}
+          <div className="border border-neutral-200 rounded-xl p-4">
+            <p className="text-sm font-semibold text-neutral-700 mb-3">Monthly Report</p>
+            <div className="flex items-center gap-2 mb-3">
+              <label className="text-xs text-neutral-500 font-medium whitespace-nowrap">Month</label>
+              <input
+                type="month"
+                value={reportMonth}
+                max={thisMonthStr}
+                onChange={(e) => setReportMonth(e.target.value)}
+                className="flex-1 px-3 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => handleMonthlyReport('download')}
+                disabled={reportLoading}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 border border-neutral-200 rounded-lg text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 transition-all"
+              >
+                <Download className="w-3.5 h-3.5" /> Download
+              </button>
+              <button
+                onClick={() => handleMonthlyReport('print')}
+                disabled={reportLoading}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-primary-600 text-white rounded-lg text-xs font-medium hover:bg-primary-700 disabled:opacity-50 transition-all"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
     </div>
   );
 }

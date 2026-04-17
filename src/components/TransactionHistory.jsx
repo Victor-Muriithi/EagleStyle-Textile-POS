@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Search, Eye, X, Download, Printer, RefreshCw, Receipt,
-  CreditCard, Banknote, Smartphone, ChevronDown, ChevronUp,
+  CreditCard, Banknote, Smartphone, ChevronDown,
   Clock, CheckCircle, User,
 } from 'lucide-react';
 import { getTransactions, getTransaction, updateTransaction } from '../utils/api';
@@ -88,11 +88,11 @@ export default function TransactionHistory() {
     }
   };
 
-  const handleViewDetail = async (txn) => {
+  const handleViewDetail = async (txn, showModal = false) => {
     setDetailLoading(true);
     try {
       const detail = await getTransaction(txn.id);
-      setSelectedTxn(detail);
+      setSelectedTxn({ ...detail, _showModal: showModal });
     } catch (err) {
       console.error('Failed to load transaction detail:', err);
     } finally {
@@ -218,7 +218,8 @@ export default function TransactionHistory() {
           <table className="w-full text-sm">
             <thead className="bg-neutral-50 border-b border-neutral-200 sticky top-0 z-10">
               <tr>
-                <th className="text-left px-6 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Receipt #</th>
+                <th className="w-8 px-4 py-3" />
+                <th className="text-left px-2 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Receipt #</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Customer</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Date & Time</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-500 uppercase tracking-wide">Payment</th>
@@ -228,122 +229,187 @@ export default function TransactionHistory() {
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100">
-              {filtered.map((txn) => {
-                const Icon = paymentIcon[txn.payment_method] || Banknote;
-                const colorClass = paymentColor[txn.payment_method] || paymentColor.Cash;
-                const isExpanded = expandedId === txn.id;
-                return (
-                  <React.Fragment key={txn.id}>
-                    <tr className={`bg-white hover:bg-neutral-50 transition-colors ${txn.status === 'pending' ? 'border-l-2 border-l-amber-400' : ''}`}>
-                      <td className="px-6 py-3 font-mono text-xs text-neutral-700 font-medium">
-                        {txn.transaction_number}
-                      </td>
-                      <td className="px-4 py-3">
-                        {txn.customer_name ? (
-                          <span className="flex items-center gap-1.5 text-sm text-neutral-700">
-                            <User className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
-                            {txn.customer_name}
+              {(() => {
+                // Group by date (YYYY-MM-DD)
+                const groups = [];
+                const seen = {};
+                for (const txn of filtered) {
+                  const day = txn.transaction_date.slice(0, 10);
+                  if (!seen[day]) {
+                    seen[day] = { day, txns: [], total: 0 };
+                    groups.push(seen[day]);
+                  }
+                  seen[day].txns.push(txn);
+                  seen[day].total += Number(txn.total);
+                }
+                return groups.map(({ day, txns, total }) => (
+                  <React.Fragment key={day}>
+                    {/* ── Day separator ── */}
+                    <tr className="bg-primary-600/5 border-t-2 border-primary-600/20">
+                      <td colSpan={8} className="px-6 py-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-primary-700 uppercase tracking-wide">
+                            {new Date(day + 'T12:00:00').toLocaleDateString('en-KE', {
+                              weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
+                            })}
                           </span>
-                        ) : (
-                          <span className="text-xs text-neutral-300">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-neutral-500 whitespace-nowrap text-xs">
-                        {formatDateTime(txn.transaction_date)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="space-y-1">
-                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${colorClass}`}>
-                            <Icon className="w-3 h-3" />
-                            {txn.payment_method}
+                          <span className="text-xs font-bold text-primary-700">
+                            {txns.length} sale{txns.length !== 1 ? 's' : ''} · Day Total: {formatCurrency(total)}
                           </span>
-                          {txn.payment_reference && (
-                            <p className="text-xs text-neutral-400 font-mono pl-1">{txn.payment_reference}</p>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        {(txn.status || 'completed') === 'pending' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
-                            <Clock className="w-3 h-3" />
-                            Pending
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-secondary-500/10 text-secondary-600">
-                            <CheckCircle className="w-3 h-3" />
-                            Paid
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-semibold text-neutral-800">
-                        {formatCurrency(txn.total)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-center gap-1.5">
-                          {(txn.status || 'completed') === 'pending' && (
-                            <button
-                              onClick={() => handleMarkPaid(txn)}
-                              disabled={markingPaid === txn.id}
-                              className="px-2 py-1 rounded-lg text-xs font-medium bg-secondary-500 text-white hover:bg-secondary-600 disabled:opacity-60 transition-all"
-                              title="Mark as paid"
-                            >
-                              {markingPaid === txn.id ? '...' : 'Mark Paid'}
-                            </button>
-                          )}
-                          <button
-                            onClick={() => {
-                              setExpandedId(isExpanded ? null : txn.id);
-                              if (!isExpanded) handleViewDetail(txn);
-                            }}
-                            className="p-1.5 rounded-lg text-neutral-400 hover:text-primary-600 hover:bg-primary-50 transition-all"
-                            title="View items"
-                          >
-                            {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                          </button>
-                          <button
-                            onClick={() => handleViewDetail(txn).then(() => {})}
-                            className="p-1.5 rounded-lg text-neutral-400 hover:text-primary-600 hover:bg-primary-50 transition-all"
-                            title="Full receipt"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
                         </div>
                       </td>
                     </tr>
-                    {isExpanded && (
-                      <tr className="bg-neutral-50">
-                        <td colSpan={8} className="px-6 py-3">
-                          {detailLoading ? (
-                            <div className="flex items-center gap-2 text-sm text-neutral-400">
-                              <div className="animate-spin w-4 h-4 border-2 border-primary-600 border-t-transparent rounded-full" />
-                              Loading items...
-                            </div>
-                          ) : selectedTxn?.id === txn.id ? (
-                            <div className="text-xs space-y-1">
-                              {selectedTxn.items?.map((item, i) => (
-                                <div key={i} className="flex justify-between text-neutral-600 max-w-md">
-                                  <span>{item.product_name} ({item.color}) × {item.quantity}</span>
-                                  <span className="font-medium text-neutral-800">{formatCurrency(item.line_total)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : null}
-                        </td>
-                      </tr>
-                    )}
+                    {txns.map((txn) => {
+                      const Icon = paymentIcon[txn.payment_method] || Banknote;
+                      const colorClass = paymentColor[txn.payment_method] || paymentColor.Cash;
+                      const isExpanded = expandedId === txn.id;
+                      const isPending  = (txn.status || 'completed') === 'pending';
+
+                      const handleRowClick = () => {
+                        const nowExpanded = !isExpanded;
+                        setExpandedId(nowExpanded ? txn.id : null);
+                        if (nowExpanded && selectedTxn?.id !== txn.id) handleViewDetail(txn, false);
+                      };
+
+                      return (
+                        <React.Fragment key={txn.id}>
+                          <tr
+                            onClick={handleRowClick}
+                            className={`bg-white hover:bg-primary-50/40 transition-colors cursor-pointer select-none
+                              ${isPending ? 'border-l-2 border-l-amber-400' : ''}
+                              ${isExpanded ? 'bg-primary-50/30' : ''}`}
+                          >
+                            {/* Chevron */}
+                            <td className="px-4 py-3 w-8">
+                              <ChevronDown className={`w-4 h-4 text-neutral-400 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
+                            </td>
+                            <td className="px-2 py-3 font-mono text-xs text-neutral-700 font-medium whitespace-nowrap">
+                              {txn.transaction_number}
+                            </td>
+                            <td className="px-4 py-3">
+                              {txn.customer_name ? (
+                                <span className="flex items-center gap-1.5 text-sm text-neutral-700">
+                                  <User className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+                                  {txn.customer_name}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-neutral-300">—</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-neutral-500 whitespace-nowrap text-xs">
+                              {formatDateTime(txn.transaction_date)}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="space-y-1">
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${colorClass}`}>
+                                  <Icon className="w-3 h-3" />
+                                  {txn.payment_method}
+                                </span>
+                                {txn.payment_reference && (
+                                  <p className="text-xs text-neutral-400 font-mono pl-1">{txn.payment_reference}</p>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              {isPending ? (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                                  <Clock className="w-3 h-3" />
+                                  Pending
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-secondary-500/10 text-secondary-600">
+                                  <CheckCircle className="w-3 h-3" />
+                                  Paid
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right font-semibold text-neutral-800">
+                              {formatCurrency(txn.total)}
+                            </td>
+                            <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                              <div className="flex items-center justify-center gap-1.5">
+                                {isPending && (
+                                  <button
+                                    onClick={() => handleMarkPaid(txn)}
+                                    disabled={markingPaid === txn.id}
+                                    className="px-2 py-1 rounded-lg text-xs font-medium bg-secondary-500 text-white hover:bg-secondary-600 disabled:opacity-60 transition-all"
+                                  >
+                                    {markingPaid === txn.id ? '...' : 'Mark Paid'}
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => handleViewDetail(txn, true)}
+                                  className="p-1.5 rounded-lg text-neutral-400 hover:text-primary-600 hover:bg-primary-50 transition-all"
+                                  title="Full receipt"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+
+                          {/* ── Expanded line items ── */}
+                          {isExpanded && (
+                            <tr className="bg-primary-50/20">
+                              <td colSpan={8} className="px-0 py-0">
+                                {detailLoading && selectedTxn?.id !== txn.id ? (
+                                  <div className="flex items-center gap-2 px-16 py-3 text-sm text-neutral-400">
+                                    <div className="animate-spin w-4 h-4 border-2 border-primary-600 border-t-transparent rounded-full" />
+                                    Loading items...
+                                  </div>
+                                ) : selectedTxn?.id === txn.id && selectedTxn.items?.length > 0 ? (
+                                  <div className="px-16 py-3 border-t border-primary-100">
+                                    <table className="w-full max-w-lg text-xs">
+                                      <thead>
+                                        <tr className="text-neutral-400">
+                                          <th className="text-left pb-1.5 font-semibold">Item</th>
+                                          <th className="text-right pb-1.5 font-semibold pr-8">Qty</th>
+                                          <th className="text-right pb-1.5 font-semibold pr-8">Unit Price</th>
+                                          <th className="text-right pb-1.5 font-semibold">Total</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-neutral-100">
+                                        {selectedTxn.items.map((item, i) => (
+                                          <tr key={i}>
+                                            <td className="py-1.5 text-neutral-700 font-medium">
+                                              {item.product_name}
+                                              {item.color && <span className="text-neutral-400 font-normal"> · {item.color}</span>}
+                                              {item.size  && <span className="text-neutral-400 font-normal"> · {item.size}</span>}
+                                            </td>
+                                            <td className="py-1.5 text-right pr-8 text-neutral-600">{item.quantity}</td>
+                                            <td className="py-1.5 text-right pr-8 text-neutral-600">{formatCurrency(item.unit_price)}</td>
+                                            <td className="py-1.5 text-right font-semibold text-neutral-800">{formatCurrency(item.line_total)}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                      <tfoot>
+                                        <tr className="border-t border-neutral-200">
+                                          <td colSpan={3} className="pt-2 text-right pr-8 text-neutral-500 font-semibold">Total</td>
+                                          <td className="pt-2 text-right font-bold text-primary-600">{formatCurrency(txn.total)}</td>
+                                        </tr>
+                                      </tfoot>
+                                    </table>
+                                  </div>
+                                ) : null}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </React.Fragment>
-                );
-              })}
+                ));
+              })()}
             </tbody>
           </table>
         )}
       </div>
 
       {/* Receipt Detail Modal */}
-      {selectedTxn && !expandedId && (
+      {selectedTxn && selectedTxn._showModal && (
         <ReceiptDetailModal
           txn={selectedTxn}
-          onClose={() => setSelectedTxn(null)}
+          onClose={() => setSelectedTxn(prev => prev ? { ...prev, _showModal: false } : null)}
         />
       )}
     </div>
@@ -408,14 +474,14 @@ function ReceiptDetailModal({ txn, onClose }) {
           </div>
           <div className="flex gap-2 mt-5">
             <button
-              onClick={() => downloadReceipt(txn)}
+              onClick={async () => { await downloadReceipt(txn); }}
               className="flex-1 flex items-center justify-center gap-2 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50 transition-all"
             >
               <Download className="w-4 h-4" />
               Download
             </button>
             <button
-              onClick={() => printReceipt(txn)}
+              onClick={async () => { await printReceipt(txn); }}
               className="flex-1 flex items-center justify-center gap-2 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50 transition-all"
             >
               <Printer className="w-4 h-4" />

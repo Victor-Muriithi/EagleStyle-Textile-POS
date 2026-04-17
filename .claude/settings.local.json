@@ -21,7 +21,32 @@
       "Bash(git -C /d/Code/EagleStyle-Textile-POS show HEAD:backend/routes/customers.js)",
       "Bash(git -C /d/Code/EagleStyle-Textile-POS remote -v)",
       "Bash(git -C /d/Code/EagleStyle-Textile-POS log --oneline)",
-      "Bash(ls \"D:\\\\Code\\\\EagleStyle-Textile-POS\\\\.claude\\\\worktrees\\\\\" 2>/dev/null && echo \"exists\" || echo \"not found\")"
+      "Bash(ls \"D:\\\\Code\\\\EagleStyle-Textile-POS\\\\.claude\\\\worktrees\\\\\" 2>/dev/null && echo \"exists\" || echo \"not found\")",
+      "Bash(node -e \"require\\(''sharp''\\); console.log\\(''ok''\\)\")",
+      "Bash(npm install:*)",
+      "Bash(node -e \"require\\(''jimp''\\); console.log\\(''ok''\\)\")",
+      "Bash(npm list:*)",
+      "Bash(node scripts/make-icon.mjs)",
+      "Bash(npm run:*)",
+      "Bash(node -e \"const p = require\\('./package.json'\\); console.log\\(JSON.stringify\\(p.scripts, null, 2\\)\\)\")",
+      "Bash(node -e \"const d=require\\('fs'\\).readFileSync\\('/dev/stdin','utf8'\\); const t=JSON.parse\\(d\\); console.log\\('Transactions:', t.length\\); t.slice\\(0,3\\).forEach\\(x=>console.log\\(' -', x.transaction_number, x.transaction_date.slice\\(0,10\\)\\)\\)\")",
+      "Bash(node -e \"process.stdin.resume\\(\\); let d=''; process.stdin.on\\('data',c=>d+=c\\); process.stdin.on\\('end',\\(\\)=>{ const t=JSON.parse\\(d\\); console.log\\('TXN:', t.transaction_number\\); console.log\\('Items:', t.items?.length\\); t.items?.forEach\\(i=>console.log\\(' -', i.product_name, i.color, 'qty:', i.quantity\\)\\); }\\)\")",
+      "Bash(node -e \"process.stdin.resume\\(\\); let d=''; process.stdin.on\\('data',c=>d+=c\\); process.stdin.on\\('end',\\(\\)=>{ const t=JSON.parse\\(d\\); console.log\\('TXN:', t.transaction_number, 'Items:', t.items?.length\\); t.items?.forEach\\(i=>console.log\\(' -', i.product_name, i.color\\)\\); }\\)\")",
+      "Bash(node -e ' *)",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('TXN:', d['transaction_number'], 'items:', len\\(d.get\\('items',[]\\)\\), 'item names:', [i['product_name'] for i in d.get\\('items',[]\\)]\\)\")",
+      "Bash(findstr \"8765\")",
+      "Bash(tasklist *)",
+      "Bash(node backend/server.js)",
+      "Bash(awk '{print $5}')",
+      "Bash(xargs -I{} taskkill //F //PID {})",
+      "Bash(npx kill-port *)",
+      "Bash(node --experimental-vm-modules backend/server.js)",
+      "Bash(node -e \"const d=require\\('fs'\\).readFileSync\\('/dev/stdin','utf8'\\); const p=JSON.parse\\(d\\); console.log\\('Products:', p.length\\); p.slice\\(0,3\\).forEach\\(x=>console.log\\(' -', x.name, '| variants:', x.variants?.length\\)\\)\")",
+      "Bash(node -e \"const p=JSON.parse\\(require\\('fs'\\).readFileSync\\('/tmp/products_out.txt','utf8'\\)\\); console.log\\('Products:', p.length\\); p.forEach\\(x=>console.log\\(' -', x.name, '| variants:', x.variants?.length\\)\\)\")",
+      "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const p=JSON.parse\\(d\\);console.log\\('Products:',p.length\\);p.forEach\\(x=>console.log\\(' -',x.name,'| variants:',x.variants?.length\\)\\);}\\)\")",
+      "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const p=JSON.parse\\(d\\);console.log\\('Products:',p.length\\);p.forEach\\(x=>console.log\\(' -',x.name,'| variants:',x.variants?.length\\)\\);}\\);\")",
+      "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const v=JSON.parse\\(d\\);console.log\\('Variants for id=1:',v.length\\);v.slice\\(0,3\\).forEach\\(x=>console.log\\(' -',x.color,'|',x.size,'| Ksh',x.price,'| stock:',x.stock_quantity\\)\\);}\\);\")",
+      "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const v=JSON.parse\\(d\\);console.log\\('Total variants:',v.length\\);v.slice\\(0,5\\).forEach\\(x=>console.log\\(' -',x.color||'\\(no color\\)','|',x.size||'\\(no size\\)','| Ksh',x.price,'| stock:',x.stock_quantity\\)\\);}\\);\")"
     ]
   }
 }
