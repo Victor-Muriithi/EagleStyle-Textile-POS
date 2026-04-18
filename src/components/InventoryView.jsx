@@ -780,36 +780,36 @@ export default function InventoryView({ currentUser }) {
                     <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">Rolls (optional)</p>
 
                     {/* Column headers */}
-                    <div className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
-                      <div />
-                      <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
-                      <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">
+                    <div className="flex items-center gap-2">
+                      <div className="w-12 flex-shrink-0" />
+                      <p className="flex-1 min-w-0 text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
+                      <p className="flex-1 min-w-0 text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">
                         kg{isFleeceItem ? '' : ' (opt.)'}
                       </p>
-                      <div />
+                      <div className="w-6 flex-shrink-0" />
                     </div>
 
                     {/* Roll rows */}
                     <div className="space-y-1.5 max-h-48 overflow-y-auto">
                       {aiRolls.map((roll, idx) => (
-                        <div key={idx} className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
-                          <span className="text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
+                        <div key={idx} className="flex items-center gap-2">
+                          <span className="w-12 flex-shrink-0 text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
                           <input
                             type="number" min="0" step="0.1"
                             value={roll.meters}
                             onChange={e => updateAiRoll(idx, 'meters', e.target.value)}
                             placeholder="0.0"
-                            className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                            className="flex-1 min-w-0 px-2 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
                           />
                           <input
                             type="number" min="0" step="0.1"
                             value={roll.kg}
                             onChange={e => updateAiRoll(idx, 'kg', e.target.value)}
                             placeholder="0.0"
-                            className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                            className="flex-1 min-w-0 px-2 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
                           />
                           <button type="button" onClick={() => removeAiRoll(idx)}
-                            className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                            className="w-6 flex-shrink-0 p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
@@ -867,7 +867,15 @@ export default function InventoryView({ currentUser }) {
                     const p = products.find(x => x.name === name);
                     setAsProduct(p || null);
                     setAsVariant(null);
-                    resetAsRolls();
+                    setAsRolls([{ kg: '', meters: '' }]);
+                    // Auto-select colour when product has exactly one variant
+                    if (p?.is_material && p.variants?.length === 1) {
+                      setAsColor(p.variants[0].color || '');
+                      setAsColorCode(p.variants[0].color_code || '');
+                    } else {
+                      setAsColor('');
+                      setAsColorCode('');
+                    }
                   }}
                   options={[
                     ...products.filter(p => p.is_material).map(p => p.name),
@@ -883,20 +891,17 @@ export default function InventoryView({ currentUser }) {
                   {/* Colour + Colour code */}
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Colour">
-                      <select value={asColor} onChange={e => {
-                        const color = e.target.value;
-                        setAsColor(color);
-                        // Auto-fill color_code from variant if available
-                        const v = asProduct.variants?.find(x => x.color === color);
-                        setAsColorCode(v?.color_code || '');
-                        setAsRolls([{ kg: '', meters: '' }]);
-                      }}
-                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
-                        <option value="">Select colour...</option>
-                        {(asProduct.variants || []).map(v => (
-                          <option key={v.id} value={v.color}>{v.color}</option>
-                        ))}
-                      </select>
+                      <SearchableSelect
+                        value={asColor}
+                        onChange={color => {
+                          setAsColor(color);
+                          const v = asProduct.variants?.find(x => x.color === color);
+                          setAsColorCode(v?.color_code || '');
+                          setAsRolls([{ kg: '', meters: '' }]);
+                        }}
+                        options={(asProduct.variants || []).map(v => v.color).filter(Boolean)}
+                        placeholder="Select colour..."
+                      />
                     </Field>
                     <Field label="Colour Code (optional)">
                       <input type="text" value={asColorCode} onChange={e => setAsColorCode(e.target.value)}
@@ -908,36 +913,36 @@ export default function InventoryView({ currentUser }) {
                   {asColor && (
                     <div className="space-y-2">
                       {/* Roll headers */}
-                      <div className="grid gap-2" style={{ gridTemplateColumns: '3rem 1fr 1fr 1.5rem' }}>
-                        <div />
-                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
-                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">
+                      <div className="flex items-center gap-2">
+                        <div className="w-12 flex-shrink-0" />
+                        <p className="flex-1 min-w-0 text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
+                        <p className="flex-1 min-w-0 text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">
                           kg{isFleece ? '' : ' (opt.)'}
                         </p>
-                        <div />
+                        <div className="w-6 flex-shrink-0" />
                       </div>
 
                       {/* Roll rows */}
                       <div className="space-y-1.5 max-h-60 overflow-y-auto">
                         {asRolls.map((roll, idx) => (
-                          <div key={idx} className="grid items-center gap-2" style={{ gridTemplateColumns: '3rem 1fr 1fr 1.5rem' }}>
-                            <span className="text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
+                          <div key={idx} className="flex items-center gap-2">
+                            <span className="w-12 flex-shrink-0 text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
                             <input
                               type="number" min="0" step="0.1"
                               value={roll.meters}
                               onChange={e => updateRoll(idx, 'meters', e.target.value)}
                               placeholder="0.0"
-                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                              className="flex-1 min-w-0 px-2 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
                             />
                             <input
                               type="number" min="0" step="0.1"
                               value={roll.kg}
                               onChange={e => updateRoll(idx, 'kg', e.target.value)}
                               placeholder="0.0"
-                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                              className="flex-1 min-w-0 px-2 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
                             />
                             <button type="button" onClick={() => removeRoll(idx)}
-                              className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                              className="w-6 flex-shrink-0 p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
                               <X className="w-3.5 h-3.5" />
                             </button>
                           </div>
@@ -987,7 +992,7 @@ export default function InventoryView({ currentUser }) {
                   )}
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Quantity">
-                      <input type="number" min="0.01" step="0.01" value={asQty} onChange={e => setAsQty(e.target.value)}
+                      <input type="number" min="1" step="1" value={asQty} onChange={e => setAsQty(e.target.value)}
                         placeholder="0"
                         className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                     </Field>
@@ -1023,7 +1028,7 @@ export default function InventoryView({ currentUser }) {
       {/* ── Stock Adjustment Modal ── */}
       {showAdjModal && adjProduct && adjVariant && (
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm p-4 pt-8 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mb-8">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg mb-8">
             <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200">
               <div>
                 <h2 className="font-heading font-bold text-lg text-neutral-800">Adjust Stock</h2>
@@ -1056,26 +1061,26 @@ export default function InventoryView({ currentUser }) {
                 if (isMat) {
                   return (
                     <div className="space-y-2">
-                      <div className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
-                        <div />
-                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
-                        <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">kg{isFl ? '' : ' (opt.)'}</p>
-                        <div />
+                      <div className="flex items-center gap-2">
+                        <div className="w-12 flex-shrink-0" />
+                        <p className="flex-1 min-w-0 text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">Meters</p>
+                        <p className="flex-1 min-w-0 text-[10px] font-semibold text-neutral-400 uppercase tracking-wide px-1">kg{isFl ? '' : ' (opt.)'}</p>
+                        <div className="w-6 flex-shrink-0" />
                       </div>
                       <div className="space-y-1.5 max-h-52 overflow-y-auto">
                         {adjRolls.map((roll, idx) => (
-                          <div key={idx} className="grid items-center gap-2" style={{ gridTemplateColumns: '3.5rem 1fr 1fr 1.5rem' }}>
-                            <span className="text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
+                          <div key={idx} className="flex items-center gap-2">
+                            <span className="w-12 flex-shrink-0 text-xs font-bold text-neutral-500">Roll {idx + 1}</span>
                             <input type="number" min="0" step="0.1" value={roll.meters}
                               onChange={e => updateAdjRoll(idx, 'meters', e.target.value)}
                               placeholder="0.0"
-                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                              className="flex-1 min-w-0 px-2 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                             <input type="number" min="0" step="0.1" value={roll.kg}
                               onChange={e => updateAdjRoll(idx, 'kg', e.target.value)}
                               placeholder="0.0"
-                              className="px-2 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                              className="flex-1 min-w-0 px-2 py-1.5 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                             <button type="button" onClick={() => setAdjRolls(prev => prev.length > 1 ? prev.filter((_,i) => i !== idx) : prev)}
-                              className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                              className="w-6 flex-shrink-0 p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
                               <X className="w-3.5 h-3.5" />
                             </button>
                           </div>
@@ -1100,7 +1105,7 @@ export default function InventoryView({ currentUser }) {
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs font-semibold text-neutral-600 mb-1.5 block">Quantity</label>
-                      <input type="number" min="0.01" step="0.01" value={adjQty} onChange={e => setAdjQty(e.target.value)}
+                      <input type="number" min="1" step="1" value={adjQty} onChange={e => setAdjQty(e.target.value)}
                         placeholder="0"
                         className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
                     </div>
@@ -1131,7 +1136,9 @@ export default function InventoryView({ currentUser }) {
                         <label className="text-xs font-semibold text-neutral-600 mb-1.5 block">
                           {isMat ? 'Meters to Remove' : 'Quantity to Remove'}
                         </label>
-                        <input type="number" min="0.01" step="0.01"
+                        <input type="number"
+                          min={isMat ? '0.1' : '1'}
+                          step={isMat ? '0.1' : '1'}
                           value={isMat ? adjRemoveM : adjQty}
                           onChange={e => isMat ? setAdjRemoveM(e.target.value) : setAdjQty(e.target.value)}
                           placeholder="0"

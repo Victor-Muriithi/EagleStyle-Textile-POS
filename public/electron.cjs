@@ -1,8 +1,20 @@
-const { app, BrowserWindow, utilityProcess } = require('electron');
+const { app, BrowserWindow, utilityProcess, globalShortcut } = require('electron');
 const path = require('path');
 const http = require('http');
+const fs   = require('fs');
 
 let serverProcess = null;
+let settingsPath   = null; // resolved once dataDir is known
+
+function loadZoom() {
+  try { return JSON.parse(fs.readFileSync(settingsPath, 'utf8')).zoomFactor ?? 0.8; }
+  catch { return 0.8; }
+}
+
+function saveZoom(factor) {
+  try { fs.writeFileSync(settingsPath, JSON.stringify({ zoomFactor: factor }), 'utf8'); }
+  catch { /* non-critical */ }
+}
 
 function waitForServer(maxAttempts = 30) {
   return new Promise((resolve, reject) => {
@@ -27,8 +39,12 @@ function waitForServer(maxAttempts = 30) {
 }
 
 async function startBackend() {
-  // Store database in writable userData directory (not inside read-only asar)
-  const dbPath = path.join(app.getPath('userData'), 'textile-pos.db');
+  // Prefer storing the DB next to the exe (truly portable).
+  // electron-builder sets PORTABLE_EXECUTABLE_DIR for portable targets;
+  // fall back to userData so dev / installer builds still work.
+  const dataDir = process.env.PORTABLE_EXECUTABLE_DIR || app.getPath('userData');
+  const dbPath  = path.join(dataDir, 'textile-pos.db');
+  settingsPath  = path.join(dataDir, 'settings.json');
 
   const serverScript = app.isPackaged
     ? path.join(process.resourcesPath, 'app.asar', 'backend', 'server.js')
@@ -76,9 +92,25 @@ async function createWindow() {
     },
   });
 
+  // In dev mode settingsPath isn't set yet — fall back to userData
+  if (!settingsPath) settingsPath = path.join(app.getPath('userData'), 'settings.json');
+
   mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow.webContents.setZoomFactor(0.8);
+    mainWindow.webContents.setZoomFactor(loadZoom());
   });
+
+  // Zoom shortcuts — Ctrl+= and Ctrl+Shift+= both map to "plus" on most keyboards
+  const zoom = (delta) => {
+    const current = mainWindow.webContents.getZoomFactor();
+    const next = Math.min(2.0, Math.max(0.3, Math.round((current + delta) * 10) / 10));
+    mainWindow.webContents.setZoomFactor(next);
+    saveZoom(next);
+  };
+
+  globalShortcut.register('Control+=',       () => zoom(+0.1));
+  globalShortcut.register('Control+Shift+=', () => zoom(+0.1));
+  globalShortcut.register('Control+-',       () => zoom(-0.1));
+  globalShortcut.register('Control+0',       () => { mainWindow.webContents.setZoomFactor(0.8); saveZoom(0.8); });
 
   if (isDev) {
     // Dev: frontend dev server at 3000, backend at 8765 (started by npm run dev)
@@ -94,6 +126,7 @@ async function createWindow() {
 app.whenReady().then(createWindow);
 
 app.on('window-all-closed', () => {
+  globalShortcut.unregisterAll();
   if (serverProcess) serverProcess.kill();
   if (process.platform !== 'darwin') app.quit();
 });

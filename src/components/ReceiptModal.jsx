@@ -71,50 +71,50 @@ export default function ReceiptModal({ transaction, totals, customerName, onClos
             )}
 
             {/* Items */}
-            <div className="border-t border-neutral-300 pt-3 space-y-1.5">
+            <div className="border-t-2 border-black pt-3 space-y-1.5">
               {transaction.items?.map((item, i) => (
                 <div key={i} className="flex justify-between text-xs">
-                  <span className="text-neutral-600">
+                  <span className="font-semibold text-neutral-900">
                     {item.product_name}
-                    {item.color ? <span className="text-neutral-400"> · {item.color}</span> : null}
+                    {item.color ? <span className="font-normal text-neutral-600"> · {item.color}</span> : null}
                     {' '}× {item.quantity}
                   </span>
-                  <span className="text-neutral-800">{formatCurrency(item.line_total)}</span>
+                  <span className="font-bold text-neutral-900">{formatCurrency(item.line_total)}</span>
                 </div>
               ))}
             </div>
 
             {/* Totals */}
-            <div className="border-t border-neutral-300 mt-3 pt-3">
+            <div className="border-t-2 border-black mt-3 pt-3">
               {Number(transaction.tax_amount) > 0 ? (
                 <>
-                  <div className="flex justify-between text-xs text-neutral-500">
+                  <div className="flex justify-between text-xs font-medium text-neutral-800">
                     <span>Subtotal</span>
                     <span>{formatCurrency(transaction.subtotal)}</span>
                   </div>
-                  <div className="flex justify-between text-xs text-neutral-500">
+                  <div className="flex justify-between text-xs font-medium text-neutral-800">
                     <span>VAT</span>
                     <span>{formatCurrency(transaction.tax_amount)}</span>
                   </div>
                 </>
               ) : (
-                <div className="flex justify-between text-xs text-neutral-400">
+                <div className="flex justify-between text-xs font-medium text-neutral-700">
                   <span>No VAT applied</span>
                   <span>{formatCurrency(transaction.subtotal)}</span>
                 </div>
               )}
-              <div className="flex justify-between text-sm font-bold text-neutral-800 mt-2">
+              <div className="flex justify-between text-sm font-extrabold text-neutral-900 mt-2 border-t border-black pt-2">
                 <span>TOTAL</span>
                 <span>{formatCurrency(transaction.total)}</span>
               </div>
             </div>
 
-            <div className="border-t border-neutral-300 mt-3 pt-3 space-y-1 text-center">
-              <p className="text-xs text-neutral-500">Payment: {transaction.payment_method}</p>
+            <div className="border-t-2 border-black mt-3 pt-3 space-y-1 text-center">
+              <p className="text-xs font-semibold text-neutral-800">Payment: {transaction.payment_method}</p>
               {transaction.payment_reference && (
-                <p className="text-xs text-neutral-400">Ref: {transaction.payment_reference}</p>
+                <p className="text-xs font-medium text-neutral-700">Ref: {transaction.payment_reference}</p>
               )}
-              <p className="text-xs text-neutral-400 mt-1">Thank you for your purchase!</p>
+              <p className="text-xs font-medium text-neutral-700 mt-1">Thank you for your purchase!</p>
             </div>
           </div>
 

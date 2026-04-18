@@ -846,7 +846,8 @@ export default function POSView({ currentUser }) {
                           {(addVariant || (variantColors.length === 0 && !addVariantsLoading)) && (
                             <div className="flex items-center gap-2 flex-wrap">
                               <input
-                                type="number" min="0.01"
+                                type="number"
+                                min={addProduct.unit === 'm' ? '0.1' : '1'}
                                 step={addProduct.unit === 'm' ? '0.1' : '1'}
                                 value={addQty}
                                 onChange={e => setAddQty(e.target.value)}
@@ -916,7 +917,7 @@ export default function POSView({ currentUser }) {
                             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                               <input
                                 type="number"
-                                min="0.01"
+                                min={item.unit === 'm' ? '0.1' : '1'}
                                 step={item.unit === 'm' ? '0.1' : '1'}
                                 value={editQty}
                                 onChange={e => setEditQty(e.target.value)}
