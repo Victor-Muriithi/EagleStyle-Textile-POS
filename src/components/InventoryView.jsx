@@ -2,13 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Plus, Edit2, Trash2, X, Check, AlertTriangle, Package,
   TrendingUp, TrendingDown, Download, ArrowUpRight, ArrowDownRight,
-  Search, ChevronDown, Layers,
+  Search, ChevronDown, Layers, RefreshCw,
 } from 'lucide-react';
+import VariantHistory from './StockHistory';
 import {
   getProducts, createProduct, updateProduct, deleteProduct,
   getVariants, createVariant, updateVariant, deleteVariant, addVariantStock,
   getStockMovements, createMaterialLot, getMaterialLots,
-  removeVariantStock, deductMaterialLot,
+  removeVariantStock, deductMaterialLot, getStockActivity,
 } from '../utils/api';
 import { formatCurrency } from '../utils/formatter';
 
@@ -134,6 +135,11 @@ export default function InventoryView({ currentUser }) {
               ...(roll.kg && Number(roll.kg) > 0 ? { kg_weight: Number(roll.kg) } : {}),
             });
           }
+          getMaterialLots({ product_id: adjProduct.id, status: 'active' }).then(lots => {
+            const colorTotals = {};
+            for (const lot of lots) colorTotals[lot.color] = (colorTotals[lot.color] || 0) + lot.remaining_meters;
+            setMaterialLotsCache(prev => ({ ...prev, [adjProduct.id]: colorTotals }));
+          }).catch(() => {});
         } else {
           if (!adjQty || Number(adjQty) <= 0) { setAdjError('Enter a valid quantity'); setAdjSaving(false); return; }
           await addVariantStock(adjVariant.id, Number(adjQty), adjReason || 'Purchase', currentUser?.username || 'admin');
@@ -214,6 +220,80 @@ export default function InventoryView({ currentUser }) {
   const [actFilterFrom, setActFilterFrom] = useState('');
   const [actFilterTo,   setActFilterTo]   = useState('');
 
+  // ── Stock Activity — Add Entry form ──────────────────────────────────────
+  const [saDate,      setSaDate]      = useState(() => new Date().toISOString().slice(0, 10));
+  const [saProduct,   setSaProduct]   = useState(null);   // product object
+  const [saColor,     setSaColor]     = useState('');
+  const [saSize,      setSaSize]      = useState('');
+  const [saQty,       setSaQty]       = useState('');
+  const [saKg,        setSaKg]        = useState('');     // for Fleece kg input
+  const [saNotes,     setSaNotes]     = useState('');
+  const [saRolls,     setSaRolls]     = useState([{ kg:'', meters:'' }]);
+  const [saError,     setSaError]     = useState('');
+  const [saSaving,    setSaSaving]    = useState(false);
+  const FLEECE_KG_RATIO = 1.62;
+
+  const saIsMaterial = saProduct?.is_material === 1;
+  const saIsFleece   = saProduct?.name?.toLowerCase().includes('fleece');
+
+  const updateSaRoll = (i, field, val) => {
+    setSaRolls(prev => prev.map((r, idx) => {
+      if (idx !== i) return r;
+      const next = { ...r, [field]: val };
+      if (field === 'kg' && saIsFleece && Number(val) > 0)
+        next.meters = String(Math.round(Number(val) * FLEECE_KG_RATIO * 10) / 10);
+      return next;
+    }));
+  };
+
+  const handleSaSubmit = async () => {
+    setSaError('');
+    if (!saDate)    { setSaError('Pick a date'); return; }
+    if (!saProduct) { setSaError('Select a product'); return; }
+
+    setSaSaving(true);
+    try {
+      if (saIsMaterial) {
+        // Each roll = one material lot
+        const validRolls = saRolls.filter(r => Number(r.meters) > 0 || (saIsFleece && Number(r.kg) > 0));
+        if (!validRolls.length) { setSaError('Enter at least one roll'); setSaSaving(false); return; }
+        const pricePerMeter = saProduct.variants?.find(v => v.color === saColor)?.price || 0;
+        for (const roll of validRolls) {
+          const meters = Number(roll.meters) > 0
+            ? Number(roll.meters)
+            : Math.round(Number(roll.kg) * FLEECE_KG_RATIO * 10) / 10;
+          await createMaterialLot({
+            product_id: saProduct.id,
+            color: saColor,
+            length_meters: meters,
+            price_per_meter: pricePerMeter,
+            location: 'shop',
+            lot_date: saDate,
+            notes: saNotes || null,
+            ...(roll.kg && Number(roll.kg) > 0 ? { kg_weight: Number(roll.kg) } : {}),
+          });
+        }
+      } else {
+        // Piece good — find matching variant or first variant
+        const variant = saProduct.variants?.find(v =>
+          (!saColor || v.color === saColor) && (!saSize || v.size === saSize)
+        ) || saProduct.variants?.[0];
+        if (!variant) { setSaError('No variant found for this product — add it in Inventory first'); setSaSaving(false); return; }
+        if (!saQty || Number(saQty) <= 0) { setSaError('Enter a quantity'); setSaSaving(false); return; }
+        await addVariantStock(variant.id, Number(saQty), saNotes || 'Stock In', 'admin', saDate);
+      }
+
+      // Refresh activity log + products
+      await loadProducts();
+      await loadMovements();
+      // Reset form (keep date and product for quick multi-entry)
+      setSaColor(''); setSaSize(''); setSaQty(''); setSaKg(''); setSaNotes('');
+      setSaRolls([{ kg: '', meters: '' }]);
+    } catch (e) {
+      setSaError(e.response?.data?.error || 'Failed to save stock entry');
+    } finally { setSaSaving(false); }
+  };
+
   useEffect(() => { loadProducts(); }, []);
   useEffect(() => { if (activeTab === 'activity') loadMovements(); }, [activeTab]);
 
@@ -226,7 +306,7 @@ export default function InventoryView({ currentUser }) {
 
   const loadMovements = async () => {
     setMovementsLoading(true);
-    try { setMovements(await getStockMovements(null, 300)); }
+    try { setMovements(await getStockActivity({ limit: 500 })); }
     catch (e) { console.error(e); }
     finally { setMovementsLoading(false); }
   };
@@ -304,6 +384,11 @@ export default function InventoryView({ currentUser }) {
           await createMaterialLot(payload);
         }
         await loadProducts();
+        getMaterialLots({ product_id: asProduct.id, status: 'active' }).then(lots => {
+          const colorTotals = {};
+          for (const lot of lots) colorTotals[lot.color] = (colorTotals[lot.color] || 0) + lot.remaining_meters;
+          setMaterialLotsCache(prev => ({ ...prev, [asProduct.id]: colorTotals }));
+        }).catch(() => {});
         setShowAddStock(false);
         setAsProduct(null); resetAsRolls(); setAsError('');
       } catch (e) {
@@ -509,69 +594,88 @@ export default function InventoryView({ currentUser }) {
                           <div className="bg-neutral-50/60 border-t border-neutral-100">
                             {variants.length === 0 ? (
                               <p className="pl-16 py-3 text-xs text-neutral-400 italic">No variants yet — use Add Item</p>
-                            ) : (
-                              <table className="w-full text-xs">
-                                <thead>
-                                  <tr className="border-b border-neutral-100">
-                                    <th className="pl-16 pr-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Colour</th>
-                                    <th className="px-3 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Code</th>
-                                    <th className="px-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Size</th>
-                                    <th className="px-4 py-2 text-right font-semibold text-neutral-400 uppercase tracking-wide">Price</th>
-                                    <th className="px-4 py-2 text-right font-semibold text-neutral-400 uppercase tracking-wide">Stock</th>
-                                    <th className="px-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Unit</th>
-                                    {isAdmin && <th className="px-4 py-2 w-10" />}
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {variants.map(v => {
-                                    const isOut = !isMat && v.stock_quantity <= 0;
-                                    const isLow = !isMat && !isOut && v.stock_quantity <= LOW_STOCK;
-                                    return (
-                                      <tr key={v.id} className="border-t border-neutral-100 hover:bg-white transition-colors">
-                                        <td className="pl-16 pr-4 py-2.5 text-neutral-600">{v.color || <span className="text-neutral-300">—</span>}</td>
-                                        <td className="px-3 py-2.5 text-neutral-400 font-mono text-[11px]">{v.color_code || <span className="text-neutral-200">—</span>}</td>
-                                        <td className="px-4 py-2.5 text-neutral-500">{v.size || <span className="text-neutral-300">—</span>}</td>
-                                        <td className="px-4 py-2.5 text-right font-semibold text-neutral-700">{formatCurrency(v.price)}</td>
-                                        <td className="px-4 py-2.5 text-right">
-                                          {isMat ? (() => {
-                                            const totals = materialLotsCache[product.id];
-                                            const m = totals?.[v.color];
-                                            return m !== undefined
-                                              ? <span className="font-semibold text-primary-600">{m.toFixed(1)} m</span>
-                                              : <span className="text-neutral-300 italic text-xs">—</span>;
-                                          })() : (
-                                            <span className={`font-semibold ${isOut ? 'text-danger-500' : isLow ? 'text-amber-500' : 'text-neutral-700'}`}>
-                                              {v.stock_quantity}
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td className="px-4 py-2.5 text-neutral-400">{v.unit || product.unit}</td>
-                                        {isAdmin && (
-                                          <td className="px-4 py-2.5">
-                                            <div className="flex items-center gap-1">
-                                              <button
-                                                onClick={() => openAdjModal(product, v, 'add')}
-                                                className="p-1 rounded-lg text-neutral-300 hover:text-secondary-600 hover:bg-secondary-50 transition-all"
-                                                title="Add / Remove stock"
-                                              >
-                                                <ArrowUpRight className="w-3.5 h-3.5" />
-                                              </button>
-                                              <button
-                                                onClick={() => openEditVariant(v)}
-                                                className="p-1 rounded-lg text-neutral-300 hover:text-primary-600 hover:bg-primary-50 transition-all"
-                                                title="Edit variant"
-                                              >
-                                                <Edit2 className="w-3.5 h-3.5" />
-                                              </button>
-                                            </div>
+                            ) : (() => {
+                              // 7 data cols + 1 history-chevron col
+                              const COLS = isAdmin ? 7 : 6;
+                              return (
+                                <table className="w-full text-xs">
+                                  <thead>
+                                    <tr className="border-b border-neutral-100">
+                                      <th className="pl-16 pr-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Colour</th>
+                                      <th className="px-3 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Code</th>
+                                      <th className="px-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Size</th>
+                                      <th className="px-4 py-2 text-right font-semibold text-neutral-400 uppercase tracking-wide">Price</th>
+                                      <th className="px-4 py-2 text-right font-semibold text-neutral-400 uppercase tracking-wide">Stock</th>
+                                      <th className="px-4 py-2 text-left font-semibold text-neutral-400 uppercase tracking-wide">Unit</th>
+                                      {isAdmin && <th className="px-4 py-2 w-10" />}
+                                      <th className="w-6" />
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {variants.map(v => {
+                                      const isOut = !isMat && v.stock_quantity <= 0;
+                                      const isLow = !isMat && !isOut && v.stock_quantity <= LOW_STOCK;
+                                      return (
+                                        <VariantHistory
+                                          key={v.id}
+                                          product={product}
+                                          variant={v}
+                                          isMaterial={isMat}
+                                          colSpan={COLS}
+                                          onLotsRefresh={(pid) => {
+                                            getMaterialLots({ product_id: pid, status: 'active' }).then(lots => {
+                                              const ct = {};
+                                              for (const lot of lots) ct[lot.color] = (ct[lot.color] || 0) + lot.remaining_meters;
+                                              setMaterialLotsCache(prev => ({ ...prev, [pid]: ct }));
+                                            }).catch(() => {});
+                                          }}
+                                          onStockRefresh={loadProducts}
+                                        >
+                                          <td className="pl-16 pr-4 py-2.5 text-neutral-600">{v.color || <span className="text-neutral-300">—</span>}</td>
+                                          <td className="px-3 py-2.5 text-neutral-400 font-mono text-[11px]">{v.color_code || <span className="text-neutral-200">—</span>}</td>
+                                          <td className="px-4 py-2.5 text-neutral-500">{v.size || <span className="text-neutral-300">—</span>}</td>
+                                          <td className="px-4 py-2.5 text-right font-semibold text-neutral-700">{formatCurrency(v.price)}</td>
+                                          <td className="px-4 py-2.5 text-right" onClick={e => e.stopPropagation()}>
+                                            {isMat ? (() => {
+                                              const totals = materialLotsCache[product.id];
+                                              const m = totals?.[v.color];
+                                              return m !== undefined
+                                                ? <span className="font-semibold text-primary-600">{m.toFixed(1)} m</span>
+                                                : <span className="text-neutral-300 italic text-xs">—</span>;
+                                            })() : (
+                                              <span className={`font-semibold ${isOut ? 'text-danger-500' : isLow ? 'text-amber-500' : 'text-neutral-700'}`}>
+                                                {v.stock_quantity}
+                                              </span>
+                                            )}
                                           </td>
-                                        )}
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            )}
+                                          <td className="px-4 py-2.5 text-neutral-400">{v.unit || product.unit}</td>
+                                          {isAdmin && (
+                                            <td className="px-4 py-2.5" onClick={e => e.stopPropagation()}>
+                                              <div className="flex items-center gap-1">
+                                                <button
+                                                  onClick={() => openAdjModal(product, v, 'add')}
+                                                  className="p-1 rounded-lg text-neutral-300 hover:text-secondary-600 hover:bg-secondary-50 transition-all"
+                                                  title="Add / Remove stock"
+                                                >
+                                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                  onClick={() => openEditVariant(v)}
+                                                  className="p-1 rounded-lg text-neutral-300 hover:text-primary-600 hover:bg-primary-50 transition-all"
+                                                  title="Edit variant"
+                                                >
+                                                  <Edit2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            </td>
+                                          )}
+                                        </VariantHistory>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>
@@ -593,33 +697,188 @@ export default function InventoryView({ currentUser }) {
 
       {/* ── Tab: Stock Activity ── */}
       {activeTab === 'activity' && (
-        <div className="flex-1 flex flex-col overflow-hidden bg-white mx-6 my-4 border border-neutral-200 rounded-xl">
-          <div className="flex-shrink-0 p-4 border-b border-neutral-100 flex flex-wrap gap-2 items-center justify-between">
-            <h3 className="font-bold text-sm text-neutral-700">Stock Activity Log</h3>
-            <div className="flex flex-wrap gap-2">
-              <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-neutral-400 pointer-events-none" />
-                <input type="text" value={actSearch} onChange={e => setActSearch(e.target.value)}
-                  placeholder="Search item, reason..."
-                  className="pl-8 pr-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 w-44" />
+        <div className="flex-1 flex flex-col overflow-hidden mx-6 my-4 gap-4">
+
+          {/* ── Add Stock Entry ───────────────────────────────────────────── */}
+          <div className="flex-shrink-0 bg-white border border-neutral-200 rounded-xl p-5">
+            <h3 className="font-bold text-sm text-neutral-800 mb-4">Add Stock Entry</h3>
+            <div className="space-y-3">
+              {/* Row 1: Date + Product */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-neutral-500 mb-1 block">Date *</label>
+                  <input type="date" value={saDate} onChange={e => setSaDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-neutral-500 mb-1 block">Product *</label>
+                  <select value={saProduct?.id || ''} onChange={e => {
+                    const p = products.find(x => x.id === Number(e.target.value)) || null;
+                    setSaProduct(p); setSaColor(''); setSaSize(''); setSaRolls([{ kg:'', meters:'' }]);
+                  }}
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                    <option value="">— select product —</option>
+                    {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </div>
               </div>
-              <select value={actFilterType} onChange={e => setActFilterType(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none">
-                <option value="">All Types</option>
-                <option value="sale">Sale</option>
-                <option value="adjustment_add">Stock In</option>
-                <option value="adjustment_remove">Stock Out</option>
-              </select>
-              <input type="date" value={actFilterFrom} onChange={e => setActFilterFrom(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none" />
-              <input type="date" value={actFilterTo} onChange={e => setActFilterTo(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none" />
-              {(actSearch || actFilterType || actFilterFrom || actFilterTo) && (
-                <button onClick={() => { setActSearch(''); setActFilterType(''); setActFilterFrom(''); setActFilterTo(''); }}
-                  className="text-xs text-neutral-400 hover:text-neutral-600">Clear</button>
+
+              {saProduct && (
+                <>
+                  {/* Row 2: Colour + Size (piece) or Colour (material) + Notes */}
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-500 mb-1 block">Colour</label>
+                      {saProduct.variants?.length > 0 ? (
+                        <select value={saColor} onChange={e => setSaColor(e.target.value)}
+                          className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                          <option value="">— any —</option>
+                          {[...new Set(saProduct.variants.map(v => v.color).filter(Boolean))].map(c =>
+                            <option key={c} value={c}>{c}</option>
+                          )}
+                        </select>
+                      ) : (
+                        <input type="text" value={saColor} onChange={e => setSaColor(e.target.value)}
+                          placeholder="e.g. Black"
+                          className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                      )}
+                    </div>
+                    {!saIsMaterial && (
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-500 mb-1 block">Size</label>
+                        <input type="text" value={saSize} onChange={e => setSaSize(e.target.value)}
+                          placeholder="e.g. 32"
+                          className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                      </div>
+                    )}
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-500 mb-1 block">Notes</label>
+                      <input type="text" value={saNotes} onChange={e => setSaNotes(e.target.value)}
+                        placeholder="Optional notes"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                    </div>
+                  </div>
+
+                  {/* Material: per-roll entry */}
+                  {saIsMaterial ? (
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <label className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">
+                          Rolls {saIsFleece ? '(enter kg — meters auto-calculated)' : '(meters)'}
+                        </label>
+                        <button onClick={() => setSaRolls(p => [...p, { kg:'', meters:'' }])}
+                          className="text-xs text-primary-600 font-medium flex items-center gap-1 hover:text-primary-700">
+                          <Plus className="w-3.5 h-3.5" /> Add roll
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-12 gap-1.5 mb-1 px-1">
+                        {saIsFleece ? (
+                          <><div className="col-span-1 text-[10px] font-semibold text-neutral-400 uppercase">#</div>
+                          <div className="col-span-4 text-[10px] font-semibold text-neutral-400 uppercase">kg</div>
+                          <div className="col-span-4 text-[10px] font-semibold text-neutral-400 uppercase">meters (auto)</div>
+                          <div className="col-span-3" /></>
+                        ) : (
+                          <><div className="col-span-1 text-[10px] font-semibold text-neutral-400 uppercase">#</div>
+                          <div className="col-span-8 text-[10px] font-semibold text-neutral-400 uppercase">meters</div>
+                          <div className="col-span-3" /></>
+                        )}
+                      </div>
+                      <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                        {saRolls.map((roll, i) => (
+                          <div key={i} className="grid grid-cols-12 gap-1.5 items-center">
+                            <div className="col-span-1 text-xs text-neutral-400 text-right">{i + 1}</div>
+                            {saIsFleece ? (
+                              <>
+                                <div className="col-span-4">
+                                  <input type="number" min="0" step="0.1" value={roll.kg}
+                                    onChange={e => updateSaRoll(i, 'kg', e.target.value)}
+                                    placeholder="kg"
+                                    className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20" />
+                                </div>
+                                <div className="col-span-4">
+                                  <input type="number" min="0" step="0.1" value={roll.meters}
+                                    onChange={e => updateSaRoll(i, 'meters', e.target.value)}
+                                    placeholder="m"
+                                    className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-primary-600/20" />
+                                </div>
+                              </>
+                            ) : (
+                              <div className="col-span-8">
+                                <input type="number" min="0" step="0.1" value={roll.meters}
+                                  onChange={e => updateSaRoll(i, 'meters', e.target.value)}
+                                  placeholder="meters"
+                                  className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20" />
+                              </div>
+                            )}
+                            <div className="col-span-3 flex justify-start">
+                              <button onClick={() => setSaRolls(p => p.length > 1 ? p.filter((_, x) => x !== i) : p)}
+                                className="p-1 text-neutral-300 hover:text-danger-500 transition-colors">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {saRolls.some(r => Number(r.meters) > 0 || Number(r.kg) > 0) && (
+                        <p className="text-xs text-neutral-400 mt-1.5">
+                          {saRolls.filter(r => Number(r.meters) > 0 || Number(r.kg) > 0).length} roll(s) · {' '}
+                          {saRolls.reduce((s, r) => s + (Number(r.meters) || (Number(r.kg) * FLEECE_KG_RATIO) || 0), 0).toFixed(1)} m total
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    /* Piece good: single quantity */
+                    <div className="w-40">
+                      <label className="text-xs font-semibold text-neutral-500 mb-1 block">Quantity *</label>
+                      <input type="number" min="0" step="any" value={saQty} onChange={e => setSaQty(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                    </div>
+                  )}
+                </>
               )}
+
+              {saError && <p className="text-xs text-danger-500 bg-danger-50 px-3 py-2 rounded-lg">{saError}</p>}
+
+              <div className="flex justify-end pt-1">
+                <button onClick={handleSaSubmit} disabled={saSaving || !saProduct}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-primary-600 text-white text-sm font-semibold rounded-xl hover:bg-primary-700 disabled:opacity-40 transition-all">
+                  {saSaving ? 'Saving…' : '+ Save Stock Entry'}
+                </button>
+              </div>
             </div>
           </div>
+
+          {/* ── Activity Log ─────────────────────────────────────────────── */}
+          <div className="flex-1 bg-white border border-neutral-200 rounded-xl flex flex-col overflow-hidden">
+            <div className="flex-shrink-0 px-4 py-3 border-b border-neutral-100 flex flex-wrap gap-2 items-center justify-between">
+              <h3 className="font-bold text-sm text-neutral-700">Stock History</h3>
+              <div className="flex flex-wrap gap-2">
+                <div className="relative">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-neutral-400 pointer-events-none" />
+                  <input type="text" value={actSearch} onChange={e => setActSearch(e.target.value)}
+                    placeholder="Search item or colour…"
+                    className="pl-8 pr-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 w-44" />
+                </div>
+                <select value={actFilterType} onChange={e => setActFilterType(e.target.value)}
+                  className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none">
+                  <option value="">All Types</option>
+                  <option value="in">Stock In</option>
+                  <option value="out">Sale / Out</option>
+                </select>
+                <input type="date" value={actFilterFrom} onChange={e => setActFilterFrom(e.target.value)}
+                  className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none" />
+                <input type="date" value={actFilterTo} onChange={e => setActFilterTo(e.target.value)}
+                  className="px-3 py-1.5 text-xs border border-neutral-200 rounded-lg bg-white focus:outline-none" />
+                {(actSearch || actFilterType || actFilterFrom || actFilterTo) && (
+                  <button onClick={() => { setActSearch(''); setActFilterType(''); setActFilterFrom(''); setActFilterTo(''); }}
+                    className="text-xs text-neutral-400 hover:text-neutral-600">Clear</button>
+                )}
+                <button onClick={loadMovements} className="text-xs text-neutral-400 hover:text-neutral-600 p-1">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           <div className="flex-1 overflow-auto">
             {movementsLoading ? (
               <div className="flex items-center justify-center h-full">
@@ -628,10 +887,12 @@ export default function InventoryView({ currentUser }) {
             ) : (() => {
               const filtered = movements.filter(m => {
                 const q = actSearch.toLowerCase();
-                if (q && !m.product_name?.toLowerCase().includes(q) && !(m.reason || '').toLowerCase().includes(q)) return false;
-                if (actFilterType && m.movement_type !== actFilterType) return false;
-                if (actFilterFrom && new Date(m.created_at) < new Date(actFilterFrom)) return false;
-                if (actFilterTo && new Date(m.created_at) > new Date(actFilterTo + 'T23:59:59')) return false;
+                if (q && !m.product_name?.toLowerCase().includes(q) &&
+                    !(m.color || '').toLowerCase().includes(q) &&
+                    !(m.notes || '').toLowerCase().includes(q)) return false;
+                if (actFilterType && m.event_type !== actFilterType) return false;
+                if (actFilterFrom && m.event_date < actFilterFrom) return false;
+                if (actFilterTo   && m.event_date > actFilterTo)   return false;
                 return true;
               });
               if (filtered.length === 0) return (
@@ -643,35 +904,52 @@ export default function InventoryView({ currentUser }) {
                 <table className="w-full text-sm">
                   <thead className="border-b border-neutral-100 sticky top-0 bg-white z-10">
                     <tr>
-                      <th className="text-left px-5 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Item</th>
+                      <th className="text-left px-5 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Date</th>
+                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Item</th>
+                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Colour</th>
                       <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Type</th>
                       <th className="text-right px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Qty</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Date</th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Reason</th>
+                      <th className="text-left px-4 py-3 text-xs font-semibold text-neutral-400 uppercase tracking-wide">Reference</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-50">
-                    {filtered.map(m => {
-                      const meta = movementMeta(m.movement_type);
-                      const Icon = meta.Icon;
+                    {filtered.map((m, idx) => {
+                      const isIn  = m.event_type === 'in';
+                      const isOut = m.event_type === 'out';
+                      const qty   = Number(m.qty ?? 0);
+                      const displayQty = m.unit === 'kg'
+                        ? `${Math.abs(qty)} kg → ${m.converted_meters ? Math.abs(Number(m.converted_meters)).toFixed(1) + ' m' : '—'}`
+                        : `${Math.abs(qty).toFixed(qty % 1 === 0 ? 0 : 1)} ${m.unit || ''}`;
                       return (
-                        <tr key={m.id} className="hover:bg-neutral-50 transition-colors">
-                          <td className="px-5 py-3">
-                            <p className="font-medium text-neutral-800">{m.product_name}</p>
-                            {m.color && <p className="text-xs text-neutral-400">{m.color}</p>}
+                        <tr key={idx} className="hover:bg-neutral-50 transition-colors">
+                          <td className="px-5 py-3 text-xs text-neutral-400 whitespace-nowrap">
+                            {m.event_date
+                              ? new Date(m.event_date).toLocaleDateString('en-KE', { day:'2-digit', month:'short', year:'numeric' })
+                              : '—'}
                           </td>
+                          <td className="px-4 py-3 font-medium text-neutral-800">{m.product_name || '—'}</td>
+                          <td className="px-4 py-3 text-neutral-500 text-xs">{m.color || <span className="text-neutral-300">—</span>}</td>
                           <td className="px-4 py-3">
-                            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${meta.bg} ${meta.color}`}>
-                              <Icon className="w-3 h-3" />{meta.label}
-                            </span>
+                            {isIn ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-secondary-500/10 text-secondary-600">
+                                <TrendingUp className="w-3 h-3" /> Stock In
+                              </span>
+                            ) : isOut ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-danger-500/10 text-danger-500">
+                                <TrendingDown className="w-3 h-3" /> Sale / Out
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-neutral-100 text-neutral-500">
+                                <Edit2 className="w-3 h-3" /> {m.event_type}
+                              </span>
+                            )}
                           </td>
-                          <td className={`px-4 py-3 text-right font-bold ${Number(m.quantity_change) > 0 ? 'text-secondary-500' : 'text-danger-500'}`}>
-                            {Number(m.quantity_change) > 0 ? '+' : ''}{Number(m.quantity_change)}
+                          <td className={`px-4 py-3 text-right font-bold whitespace-nowrap ${isIn ? 'text-secondary-500' : 'text-danger-500'}`}>
+                            {isIn ? '+' : '-'}{displayQty}
                           </td>
-                          <td className="px-4 py-3 text-xs text-neutral-400 whitespace-nowrap">
-                            {new Date(m.created_at).toLocaleString('en-KE', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}
+                          <td className="px-4 py-3 text-xs text-neutral-400 max-w-[160px] truncate">
+                            {m.notes || '—'}
                           </td>
-                          <td className="px-4 py-3 text-xs text-neutral-500">{m.reason || m.reference || '—'}</td>
                         </tr>
                       );
                     })}
@@ -679,6 +957,7 @@ export default function InventoryView({ currentUser }) {
                 </table>
               );
             })()}
+          </div>
           </div>
         </div>
       )}

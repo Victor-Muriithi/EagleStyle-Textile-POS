@@ -48,7 +48,19 @@
       "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const v=JSON.parse\\(d\\);console.log\\('Variants for id=1:',v.length\\);v.slice\\(0,3\\).forEach\\(x=>console.log\\(' -',x.color,'|',x.size,'| Ksh',x.price,'| stock:',x.stock_quantity\\)\\);}\\);\")",
       "Bash(node -e \"process.stdin.resume\\(\\);let d='';process.stdin.on\\('data',c=>d+=c\\);process.stdin.on\\('end',\\(\\)=>{const v=JSON.parse\\(d\\);console.log\\('Total variants:',v.length\\);v.slice\\(0,5\\).forEach\\(x=>console.log\\(' -',x.color||'\\(no color\\)','|',x.size||'\\(no size\\)','| Ksh',x.price,'| stock:',x.stock_quantity\\)\\);}\\);\")",
       "Bash(node --input-type=module)",
-      "Bash(npm --version)"
+      "Bash(npm --version)",
+      "Bash(grep -qE \"target finished|Build succeeded|error\\\\s*$|Error:|✓ Built\" \"C:\\\\Users\\\\VICTOR~1\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\D--Code-EagleStyle-Textile-POS\\\\4250cf6f-df37-42e2-be85-307d305cae7b\\\\tasks\\\\blufvke2g.output\")",
+      "Read(//c/Program Files/**)",
+      "Read(//c/Program Files \\(x86\\)/**)",
+      "Bash(node -e \"const d=require\\('fs'\\).readFileSync\\('/dev/stdin','utf8'\\); const p=JSON.parse\\(d\\); console.log\\('Products:', p.length\\); p.forEach\\(x=>console.log\\(' -', x.name, '| variants:', x.variants?.length\\)\\);\")",
+      "Bash(node -e \" const c=[]; process.stdin.on\\('data',d=>c.push\\(d\\)\\); process.stdin.on\\('end',\\(\\)=>{ const p=JSON.parse\\(Buffer.concat\\(c\\)\\); const fl=p.find\\(x=>x.name==='Fleece Material'\\); const sd=p.find\\(x=>x.name==='Special Derrick Material'\\); // Fetch lots for both const http=require\\('http'\\); const get=\\(id,name\\)=>new Promise\\(res=>{ http.get\\('http://localhost:8765/api/material-lots?product_id='+id+'&status=active',r=>{ const c2=[]; r.on\\('data',d=>c2.push\\(d\\)\\); r.on\\('end',\\(\\)=>{ const lots=JSON.parse\\(Buffer.concat\\(c2\\)\\); console.log\\('\\\\\\\\n=== '+name+' lots ==='\\); lots.forEach\\(l=>console.log\\(l.color.padEnd\\(12\\), l.kg_weight ? l.kg_weight+'kg' : '', '->', l.length_meters+'m', '| rem:', l.remaining_meters+'m'\\)\\); res\\(\\); }\\); }\\); }\\); Promise.all\\([get\\(fl.id,'Fleece Material'\\),get\\(sd.id,'Special Derrick'\\)]\\).catch\\(console.error\\); }\\); \")",
+      "Bash(cross-env CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --win)",
+      "Bash(npx electron-builder *)",
+      "Bash(node \"D:/Code/EagleStyle-Textile-POS/release/win-unpacked/resources/app.asar.unpacked/backend/server.js\")",
+      "Bash(kill %1)",
+      "Bash(timeout 4 node \"D:/Code/EagleStyle-Textile-POS/backend/server.bundle.cjs\")",
+      "Bash(timeout 4 node \"D:/Code/EagleStyle-Textile-POS/release/win-unpacked/resources/app.asar.unpacked/backend/server.bundle.cjs\")",
+      "Bash(timeout 5 node \"D:/Code/EagleStyle-Textile-POS/release/win-unpacked/resources/app.asar.unpacked/backend/server.bundle.cjs\")"
     ]
   }
 }

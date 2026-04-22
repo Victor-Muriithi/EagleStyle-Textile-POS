@@ -24,7 +24,7 @@ router.post('/', async (req, res) => {
   try {
     const {
       items, payment_method, customer_name, performed_by,
-      status, payment_reference,
+      status, payment_reference, transaction_date,
       subtotal: frontendSubtotal, tax_amount: frontendTax, total: frontendTotal,
     } = req.body;
     if (!items || items.length === 0) {
@@ -47,8 +47,13 @@ router.post('/', async (req, res) => {
       total = Math.round((subtotal + tax_amount) * 100) / 100;
     }
 
-    // Generate transaction number
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    // Use provided date or today — supports historical/manual transactions
+    const txnDate = transaction_date ? new Date(transaction_date) : new Date();
+    const dateStr = txnDate.toISOString().slice(0, 10).replace(/-/g, '');
+    const isoDate = transaction_date
+      ? (transaction_date.includes('T') ? transaction_date : transaction_date + 'T12:00:00.000Z')
+      : new Date().toISOString();
+
     const countResult = queryOne(db,
       "SELECT COUNT(*) as count FROM transactions WHERE transaction_number LIKE ?",
       [`TXN-${dateStr}%`]
@@ -60,9 +65,9 @@ router.post('/', async (req, res) => {
 
     // Insert transaction
     db.run(
-      `INSERT INTO transactions (transaction_number, subtotal, tax_amount, total, payment_method, payment_reference, status, customer_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [transaction_number, subtotal, tax_amount, total, payment_method || 'Cash', payment_reference || null, txnStatus, customer_name || null]
+      `INSERT INTO transactions (transaction_number, transaction_date, subtotal, tax_amount, total, payment_method, payment_reference, status, customer_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [transaction_number, isoDate, subtotal, tax_amount, total, payment_method || 'Cash', payment_reference || null, txnStatus, customer_name || null]
     );
 
     const txn = queryOne(db, 'SELECT * FROM transactions WHERE rowid = last_insert_rowid()');

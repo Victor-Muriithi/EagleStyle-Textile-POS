@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Building2, Percent, Database, Save, CheckCircle, Download,
-  RotateCcw, AlertTriangle, Printer,
+  RotateCcw, AlertTriangle, Printer, Upload,
 } from 'lucide-react';
+import { exportDatabase, importDatabase, resetAllData } from '../utils/api';
 
 const DEFAULT_SETTINGS = {
   businessName: 'Eagle Style Textile',
@@ -27,6 +28,8 @@ export default function SettingsView() {
   const [settings, setSettings] = useState(loadSettings);
   const [saved, setSaved] = useState(false);
   const [activeSection, setActiveSection] = useState('business');
+  const [dbStatus, setDbStatus] = useState('');
+  const importRef = useRef(null);
 
   const handleChange = (key, value) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
@@ -48,21 +51,49 @@ export default function SettingsView() {
   };
 
   const handleExportDB = async () => {
+    setDbStatus('Exporting…');
     try {
-      const res = await fetch('/api/products');
-      const products = await res.json();
-      const txnRes = await fetch('/api/transactions');
-      const transactions = await txnRes.json();
-      const backup = JSON.stringify({ products, transactions, exportedAt: new Date().toISOString() }, null, 2);
-      const blob = new Blob([backup], { type: 'application/json' });
+      const blob = await exportDatabase();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `textile-pos-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `textile-pos-${new Date().toISOString().slice(0, 10)}.db`;
       a.click();
       URL.revokeObjectURL(url);
+      setDbStatus('Database exported successfully.');
     } catch (err) {
-      alert('Export failed: ' + err.message);
+      setDbStatus('Export failed: ' + err.message);
+    }
+    setTimeout(() => setDbStatus(''), 4000);
+  };
+
+  const handleResetAllData = async () => {
+    if (!window.confirm('Delete ALL products, stock and transactions?\n\nThis cannot be undone.')) return;
+    setDbStatus('Wiping all data…');
+    try {
+      const API = window.location.protocol === 'file:' ? 'http://localhost:8765/api' : '/api';
+      const res = await fetch(`${API}/settings/reset`, { method: 'POST' });
+      if (!res.ok) throw new Error((await res.json()).error || 'Failed');
+      setDbStatus('Done — reloading…');
+      setTimeout(() => window.location.reload(), 800);
+    } catch (err) {
+      setDbStatus('Reset failed: ' + err.message);
+    }
+  };
+
+  const handleImportDB = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    if (!window.confirm(`Import "${file.name}"? This will REPLACE all current data. Continue?`)) return;
+    setDbStatus('Importing…');
+    try {
+      const buf = await file.arrayBuffer();
+      await importDatabase(buf);
+      setDbStatus('Database imported! Reloading…');
+      setTimeout(() => window.location.reload(), 1500);
+    } catch (err) {
+      setDbStatus('Import failed: ' + err.message);
     }
   };
 
@@ -191,35 +222,71 @@ export default function SettingsView() {
           )}
 
           {activeSection === 'data' && (
-            <Section title="Data & Backup" description="Export your data or reset the application.">
+            <Section title="Data & Backup" description="Export or import the full database. Use this to back up or transfer data between computers.">
               <div className="space-y-3">
+                {/* Status banner */}
+                {dbStatus && (
+                  <div className="px-4 py-2.5 rounded-lg bg-primary-50 border border-primary-200 text-xs font-medium text-primary-700">
+                    {dbStatus}
+                  </div>
+                )}
+
+                {/* Export */}
                 <div className="flex items-start gap-3 p-4 rounded-xl border border-neutral-200 bg-neutral-50">
                   <Download className="w-5 h-5 text-primary-600 mt-0.5 flex-shrink-0" />
                   <div className="flex-1">
-                    <p className="font-medium text-neutral-800 text-sm">Export Data</p>
+                    <p className="font-medium text-neutral-800 text-sm">Export Database</p>
                     <p className="text-xs text-neutral-500 mt-0.5 mb-3">
-                      Download all products and transactions as a JSON backup file.
+                      Download the full SQLite database file (.db). Transfer this to another computer to copy all data.
                     </p>
-                    <button
-                      onClick={handleExportDB}
-                      className="px-4 py-2 bg-primary-600 text-white text-xs font-semibold rounded-lg hover:bg-primary-700 transition-all shadow-btn-primary"
-                    >
-                      Export Backup
+                    <button onClick={handleExportDB}
+                      className="px-4 py-2 bg-primary-600 text-white text-xs font-semibold rounded-lg hover:bg-primary-700 transition-all">
+                      Export Database (.db)
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-start gap-3 p-4 rounded-xl border border-danger-200 bg-danger-500/5">
+                {/* Import */}
+                <div className="flex items-start gap-3 p-4 rounded-xl border border-secondary-200 bg-secondary-500/5">
+                  <Upload className="w-5 h-5 text-secondary-600 mt-0.5 flex-shrink-0" />
+                  <div className="flex-1">
+                    <p className="font-medium text-neutral-800 text-sm">Import Database</p>
+                    <p className="text-xs text-neutral-500 mt-0.5 mb-3">
+                      Load a .db file exported from another computer. <strong className="text-danger-500">This replaces all current data.</strong> The app will reload automatically.
+                    </p>
+                    <button onClick={() => importRef.current?.click()}
+                      className="px-4 py-2 bg-secondary-500 text-white text-xs font-semibold rounded-lg hover:bg-secondary-600 transition-all">
+                      Choose Database File…
+                    </button>
+                    <input ref={importRef} type="file" accept=".db,application/octet-stream" className="hidden" onChange={handleImportDB} />
+                  </div>
+                </div>
+
+                {/* Wipe all data */}
+                <div className="flex items-start gap-3 p-4 rounded-xl border-2 border-danger-400 bg-danger-500/5">
                   <AlertTriangle className="w-5 h-5 text-danger-500 mt-0.5 flex-shrink-0" />
                   <div className="flex-1">
-                    <p className="font-medium text-neutral-800 text-sm">Reset Settings</p>
+                    <p className="font-bold text-danger-600 text-sm">Wipe All Data</p>
                     <p className="text-xs text-neutral-500 mt-0.5 mb-3">
-                      Restore all settings to their default values. Product data is not affected.
+                      Permanently deletes ALL products, stock, transactions and inventory. Cannot be undone.
                     </p>
-                    <button
-                      onClick={handleReset}
-                      className="px-4 py-2 bg-danger-500 text-white text-xs font-semibold rounded-lg hover:bg-danger-600 transition-all"
-                    >
+                    <button onClick={handleResetAllData}
+                      className="px-4 py-2 bg-danger-600 text-white text-xs font-bold rounded-lg hover:bg-danger-700 transition-all">
+                      Wipe Everything
+                    </button>
+                  </div>
+                </div>
+
+                {/* Reset UI settings */}
+                <div className="flex items-start gap-3 p-4 rounded-xl border border-neutral-200 bg-neutral-50">
+                  <AlertTriangle className="w-5 h-5 text-neutral-400 mt-0.5 flex-shrink-0" />
+                  <div className="flex-1">
+                    <p className="font-medium text-neutral-800 text-sm">Reset UI Settings</p>
+                    <p className="text-xs text-neutral-500 mt-0.5 mb-3">
+                      Restore business name, tax rate etc. to defaults. Data is not affected.
+                    </p>
+                    <button onClick={handleReset}
+                      className="px-4 py-2 bg-neutral-600 text-white text-xs font-semibold rounded-lg hover:bg-neutral-700 transition-all">
                       Reset to Defaults
                     </button>
                   </div>
@@ -228,9 +295,8 @@ export default function SettingsView() {
                 <div className="flex items-start gap-3 p-4 rounded-xl border border-neutral-200 bg-neutral-50">
                   <Database className="w-5 h-5 text-neutral-500 mt-0.5 flex-shrink-0" />
                   <div>
-                    <p className="font-medium text-neutral-800 text-sm">Database Location</p>
-                    <p className="text-xs text-neutral-500 mt-0.5 font-mono">./database.db</p>
-                    <p className="text-xs text-neutral-400 mt-1">SQLite database — back up this file to preserve all data.</p>
+                    <p className="font-medium text-neutral-800 text-sm">New Computer Setup</p>
+                    <p className="text-xs text-neutral-400 mt-1">Installing on a new machine gives a blank database. Use <strong>Export</strong> on this computer, then <strong>Import</strong> on the new one to copy all your data.</p>
                   </div>
                 </div>
               </div>

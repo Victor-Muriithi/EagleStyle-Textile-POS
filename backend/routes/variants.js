@@ -106,7 +106,7 @@ router.put('/:id', async (req, res) => {
 // POST /api/variants/:id/add-stock
 router.post('/:id/add-stock', async (req, res) => {
   try {
-    const { quantity, reason, performed_by } = req.body;
+    const { quantity, reason, performed_by, stock_date } = req.body;
     if (!quantity || Number(quantity) <= 0) {
       return res.status(400).json({ error: 'quantity must be positive' });
     }
@@ -125,6 +125,21 @@ router.post('/:id/add-stock', async (req, res) => {
        VALUES (?, 'adjustment_add', ?, ?, ?, ?, ?)`,
       [variant.product_id, Number(quantity), before, after, reason || 'Stock In', performed_by || 'admin']
     );
+
+    // Auto-create stock_addition record
+    const addDate = stock_date ? stock_date.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    try {
+      const product = queryOne(db, 'SELECT * FROM products WHERE id = ?', [variant.product_id]);
+      db.run(
+        `INSERT INTO stock_additions
+           (product_id, variant_id, product_name, color, size, quantity, unit, addition_date, added_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [variant.product_id, variant.id, product?.name || null,
+         variant.color || '', variant.size || '',
+         Number(quantity), variant.unit || 'pcs', addDate, performed_by || 'admin']
+      );
+    } catch { /* stock_additions table may not exist yet */ }
+
     saveDb();
     res.json(queryOne(db, 'SELECT * FROM variants WHERE id = ?', [variant.id]));
   } catch (err) {

@@ -154,13 +154,21 @@ export default function POSView({ currentUser }) {
 
     const isMaterial = p.is_material === 1 || p.is_material === '1';
     if (isMaterial) {
-      setAddPriceInput(String(p.cut_price_per_meter || p.price || ''));
+      setAddPriceInput('');
       setMatColorsLoading(true);
       setMatColors([]); setMatColorSearch(''); setMatColorSelected(null);
       setMatSaleType('cut'); setMatRollCount('1'); setMatKgInput('');
       try {
         const colors = await getMaterialColors(p.id);
         setMatColors(colors);
+        // Auto-select if only one color available
+        if (colors.length === 1) {
+          const c = colors[0];
+          setMatColorSelected(c);
+          setMatColorSearch(c.color);
+          const variant = p.variants?.find(v => v.color === c.color);
+          setAddPriceInput(String(variant?.price || p.price || ''));
+        }
       } catch {
         setMatColors([]);
       } finally {
@@ -178,7 +186,14 @@ export default function POSView({ currentUser }) {
           setAddVariant(variants[0]);
           setAddPriceInput(String(variants[0].price || p.price || ''));
         } else {
-          setAddPriceInput('');
+          // Auto-select color if there's only one distinct color
+          const colors = [...new Set(variants.map(v => v.color).filter(Boolean))];
+          if (colors.length === 1) {
+            setAddVariantColor(colors[0]);
+            // price + variant auto-set via the useEffect watching addVariantColor
+          } else {
+            setAddPriceInput('');
+          }
         }
       } catch {
         setAddVariants([]);
@@ -198,6 +213,9 @@ export default function POSView({ currentUser }) {
     setMatColorOpen(false);
     setAddQty('');
     setMatKgInput('');
+    // Pre-fill price from the variant for this color
+    const variant = addProduct?.variants?.find(v => v.color === c.color);
+    if (variant?.price) setAddPriceInput(String(variant.price));
   };
 
   // ── Sale type toggle ────────────────────────────────────────────────────

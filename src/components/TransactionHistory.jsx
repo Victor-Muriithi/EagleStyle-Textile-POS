@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search, Eye, X, Download, Printer, RefreshCw, Receipt,
   CreditCard, Banknote, Smartphone, ChevronDown,
-  Clock, CheckCircle, User,
+  Clock, CheckCircle, User, Plus, Trash2, Upload, FileText,
 } from 'lucide-react';
-import { getTransactions, getTransaction, updateTransaction } from '../utils/api';
+import { getTransactions, getTransaction, updateTransaction, createTransaction, getProducts, getVariants } from '../utils/api';
 import { formatCurrency, formatDateTime } from '../utils/formatter';
 import { downloadReceipt, printReceipt } from '../utils/pdf';
 
@@ -28,6 +28,17 @@ export default function TransactionHistory() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [markingPaid, setMarkingPaid] = useState(null);
+
+  // ── Manual / Past Transaction modal ──────────────────────────────────────
+  const [showManual,    setShowManual]    = useState(false);
+  const [manualDate,    setManualDate]    = useState('');
+  const [manualCustomer,setManualCustomer]= useState('');
+  const [manualPayment, setManualPayment] = useState('Cash');
+  const [manualItems,   setManualItems]   = useState([{ product_name:'', color:'', size:'', quantity:'', unit_price:'', is_material: false, sale_mode:'unit' }]);
+  const [manualError,   setManualError]   = useState('');
+  const [manualSaving,  setManualSaving]  = useState(false);
+  const [allProducts,   setAllProducts]   = useState([]);
+  const csvRef = useRef(null);
 
   useEffect(() => {
     loadTransactions();
@@ -101,6 +112,101 @@ export default function TransactionHistory() {
   };
 
   const totalRevenue = filtered.reduce((sum, t) => sum + Number(t.total), 0);
+
+  // ── Manual transaction helpers ────────────────────────────────────────────
+  const openManual = async () => {
+    setManualDate(new Date().toISOString().slice(0,10));
+    setManualCustomer(''); setManualPayment('Cash'); setManualError('');
+    setManualItems([{ product_name:'', color:'', size:'', quantity:'', unit_price:'', is_material:false, sale_mode:'unit' }]);
+    setShowManual(true);
+    if (allProducts.length === 0) {
+      try { setAllProducts(await getProducts()); } catch {}
+    }
+  };
+
+  const updateManualItem = (i, field, val) =>
+    setManualItems(prev => prev.map((row, idx) => idx === i ? { ...row, [field]: val } : row));
+
+  const addManualItem = () =>
+    setManualItems(prev => [...prev, { product_name:'', color:'', size:'', quantity:'', unit_price:'', is_material:false, sale_mode:'unit' }]);
+
+  const removeManualItem = (i) =>
+    setManualItems(prev => prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev);
+
+  const submitManual = async () => {
+    if (!manualDate) { setManualError('Select a date'); return; }
+    const validItems = manualItems.filter(r => r.product_name && r.quantity && r.unit_price);
+    if (!validItems.length) { setManualError('Add at least one complete item'); return; }
+    setManualSaving(true); setManualError('');
+    try {
+      // Resolve product_id from name
+      const items = validItems.map(r => {
+        const prod = allProducts.find(p => p.name.toLowerCase() === r.product_name.trim().toLowerCase());
+        return {
+          product_id:   prod?.id || null,
+          product_name: r.product_name.trim(),
+          color:        r.color || null,
+          size:         r.size  || null,
+          quantity:     Number(r.quantity),
+          unit_price:   Number(r.unit_price),
+          is_material:  prod?.is_material === 1,
+          sale_mode:    r.sale_mode || 'unit',
+        };
+      });
+      const subtotal = items.reduce((s, it) => s + it.quantity * it.unit_price, 0);
+      await createTransaction({
+        items, payment_method: manualPayment,
+        customer_name: manualCustomer || null,
+        transaction_date: manualDate,
+        subtotal, tax_amount: 0, total: subtotal,
+      });
+      setShowManual(false);
+      await loadTransactions();
+    } catch (e) {
+      setManualError(e.response?.data?.error || 'Failed to save transaction');
+    } finally { setManualSaving(false); }
+  };
+
+  // CSV import: each row = Date,ProductName,Color,Qty,Price,PaymentMethod[,CustomerName]
+  const handleCsvImport = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    const text = await file.text();
+    const lines = text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    // Skip header row if first cell looks like a label
+    const start = lines[0]?.toLowerCase().startsWith('date') ? 1 : 0;
+    let imported = 0, errors = 0;
+    for (const line of lines.slice(start)) {
+      const cols = line.split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+      const [date, productName, color, qty, price, paymentMethod, customerName] = cols;
+      if (!date || !productName || !qty || !price) { errors++; continue; }
+      try {
+        const prod = allProducts.length
+          ? allProducts.find(p => p.name.toLowerCase() === productName.toLowerCase())
+          : null;
+        const subtotal = Number(qty) * Number(price);
+        await createTransaction({
+          transaction_date: date,
+          payment_method: paymentMethod || 'Cash',
+          customer_name: customerName || null,
+          subtotal, tax_amount: 0, total: subtotal,
+          items: [{
+            product_id: prod?.id || null,
+            product_name: productName,
+            color: color || null,
+            quantity: Number(qty),
+            unit_price: Number(price),
+            is_material: prod?.is_material === 1,
+            sale_mode: 'unit',
+          }],
+        });
+        imported++;
+      } catch { errors++; }
+    }
+    await loadTransactions();
+    alert(`Imported ${imported} transaction(s).${errors ? ` ${errors} row(s) skipped.` : ''}`);
+  };
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
@@ -188,6 +294,24 @@ export default function TransactionHistory() {
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </button>
+
+          <button
+            onClick={openManual}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-white bg-primary-600 hover:bg-primary-700 transition-all"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Past Transaction
+          </button>
+
+          <button
+            onClick={() => { if (allProducts.length === 0) getProducts().then(setAllProducts).catch(()=>{}); csvRef.current?.click(); }}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-neutral-600 bg-neutral-100 hover:bg-neutral-200 transition-all"
+            title="Import CSV: Date,ProductName,Color,Qty,Price,PaymentMethod[,CustomerName]"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Import CSV
+          </button>
+          <input ref={csvRef} type="file" accept=".csv,text/csv" className="hidden" onChange={handleCsvImport} />
         </div>
 
         {/* Summary bar */}
@@ -411,6 +535,135 @@ export default function TransactionHistory() {
           txn={selectedTxn}
           onClose={() => setSelectedTxn(prev => prev ? { ...prev, _showModal: false } : null)}
         />
+      )}
+
+      {/* ── Manual / Past Transaction Modal ──────────────────────────────── */}
+      {showManual && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm p-4 pt-10 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl mb-8">
+            {/* Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200">
+              <div>
+                <h2 className="font-heading font-bold text-lg text-neutral-800">Add Past Transaction</h2>
+                <p className="text-xs text-neutral-400 mt-0.5">Record a historical sale — stock will be deducted accordingly</p>
+              </div>
+              <button onClick={() => setShowManual(false)} className="p-1.5 rounded-lg text-neutral-400 hover:bg-neutral-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-4">
+              {/* Date + Payment + Customer */}
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-neutral-600 mb-1 block">Date *</label>
+                  <input type="date" value={manualDate} onChange={e => setManualDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-neutral-600 mb-1 block">Payment Method</label>
+                  <select value={manualPayment} onChange={e => setManualPayment(e.target.value)}
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600">
+                    {['Cash','Card','Digital'].map(m => <option key={m}>{m}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-neutral-600 mb-1 block">Customer (optional)</label>
+                  <input type="text" value={manualCustomer} onChange={e => setManualCustomer(e.target.value)}
+                    placeholder="Customer name"
+                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                </div>
+              </div>
+
+              {/* Line items */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-semibold text-neutral-600 uppercase tracking-wide">Items *</label>
+                  <button onClick={addManualItem} className="flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 font-medium">
+                    <Plus className="w-3.5 h-3.5" /> Add row
+                  </button>
+                </div>
+                {/* Column headers */}
+                <div className="grid grid-cols-12 gap-1.5 mb-1.5 px-1">
+                  {['Product', 'Colour', 'Size', 'Qty', 'Price (Ksh)', ''].map((h, i) => (
+                    <div key={i} className={`text-[10px] font-semibold text-neutral-400 uppercase tracking-wide ${i === 0 ? 'col-span-4' : i === 1 ? 'col-span-2' : i === 2 ? 'col-span-2' : i === 3 ? 'col-span-1' : i === 4 ? 'col-span-2' : 'col-span-1'}`}>{h}</div>
+                  ))}
+                </div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {manualItems.map((row, i) => (
+                    <div key={i} className="grid grid-cols-12 gap-1.5 items-center">
+                      {/* Product */}
+                      <div className="col-span-4">
+                        <input list={`prod-list-${i}`} value={row.product_name}
+                          onChange={e => updateManualItem(i, 'product_name', e.target.value)}
+                          placeholder="Product name"
+                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                        <datalist id={`prod-list-${i}`}>
+                          {allProducts.map(p => <option key={p.id} value={p.name} />)}
+                        </datalist>
+                      </div>
+                      {/* Colour */}
+                      <div className="col-span-2">
+                        <input value={row.color} onChange={e => updateManualItem(i, 'color', e.target.value)}
+                          placeholder="Colour"
+                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                      </div>
+                      {/* Size */}
+                      <div className="col-span-2">
+                        <input value={row.size} onChange={e => updateManualItem(i, 'size', e.target.value)}
+                          placeholder="Size"
+                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                      </div>
+                      {/* Qty */}
+                      <div className="col-span-1">
+                        <input type="number" min="0" step="any" value={row.quantity}
+                          onChange={e => updateManualItem(i, 'quantity', e.target.value)}
+                          placeholder="0"
+                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                      </div>
+                      {/* Price */}
+                      <div className="col-span-2">
+                        <input type="number" min="0" step="0.01" value={row.unit_price}
+                          onChange={e => updateManualItem(i, 'unit_price', e.target.value)}
+                          placeholder="0.00"
+                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                      </div>
+                      {/* Remove */}
+                      <div className="col-span-1 flex justify-center">
+                        <button onClick={() => removeManualItem(i)} className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Total preview */}
+              {manualItems.some(r => r.quantity && r.unit_price) && (
+                <div className="flex justify-end">
+                  <span className="text-sm font-semibold text-neutral-700">
+                    Total: {formatCurrency(manualItems.reduce((s, r) => s + (Number(r.quantity)||0) * (Number(r.unit_price)||0), 0))}
+                  </span>
+                </div>
+              )}
+
+              {manualError && <p className="text-xs text-danger-500 bg-danger-50 px-3 py-2 rounded-lg">{manualError}</p>}
+            </div>
+
+            {/* Footer */}
+            <div className="flex gap-3 px-6 py-4 border-t border-neutral-100">
+              <button onClick={() => setShowManual(false)}
+                className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50 transition-all">
+                Cancel
+              </button>
+              <button onClick={submitManual} disabled={manualSaving}
+                className="flex-1 py-2.5 bg-primary-600 text-white rounded-xl text-sm font-semibold hover:bg-primary-700 disabled:opacity-50 transition-all">
+                {manualSaving ? 'Saving…' : 'Save Transaction'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

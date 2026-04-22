@@ -52,7 +52,8 @@ function formatMonth(monthStr) {
 
 async function loadLogoBase64() {
   try {
-    const resp = await fetch('/eagle-style-logo.png');
+    const isFile = typeof window !== 'undefined' && window.location.protocol === 'file:';
+    const resp = await fetch(isFile ? 'http://localhost:8765/eagle-style-logo.png' : '/eagle-style-logo.png');
     if (!resp.ok) return null;
     const blob = await resp.blob();
     return new Promise((resolve) => {

@@ -1,6 +1,9 @@
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
+// In the packaged Electron app the page is served via file:// so relative /api URLs
+// would resolve to file:///api/... instead of hitting the local backend.
+const isElectronFile = typeof window !== 'undefined' && window.location.protocol === 'file:';
+const API_BASE = import.meta.env.VITE_API_URL || (isElectronFile ? 'http://localhost:8765/api' : '/api');
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -50,8 +53,8 @@ export const getVariants = (product_id) => api.get(`/variants?product_id=${produ
 export const createVariant = (data) => api.post('/variants', data).then(r => r.data);
 export const updateVariant = (id, data) => api.put(`/variants/${id}`, data).then(r => r.data);
 export const deleteVariant = (id) => api.delete(`/variants/${id}`).then(r => r.data);
-export const addVariantStock = (id, quantity, reason, performed_by) =>
-  api.post(`/variants/${id}/add-stock`, { quantity, reason, performed_by }).then(r => r.data);
+export const addVariantStock = (id, quantity, reason, performed_by, stock_date) =>
+  api.post(`/variants/${id}/add-stock`, { quantity, reason, performed_by, stock_date }).then(r => r.data);
 
 // Material Lots
 export const getMaterialLots = (params = {}) => {
@@ -90,5 +93,31 @@ export const getDailyReport = (date) =>
   api.get(`/reports/daily${date ? `?date=${date}` : ''}`).then(r => r.data);
 export const getMonthlyReport = (month) =>
   api.get(`/reports/monthly${month ? `?month=${month}` : ''}`).then(r => r.data);
+
+// Stock Additions (intake history)
+export const getStockAdditions = (product_id, opts = {}) => {
+  const qs = new URLSearchParams({ product_id, ...opts }).toString();
+  return api.get(`/stock-additions?${qs}`).then(r => r.data);
+};
+export const deleteStockAddition = (id) =>
+  api.delete(`/stock-additions/${id}`).then(r => r.data);
+
+// Stock Activity (unified ledger)
+export const getStockActivity = (params = {}) => {
+  const qs = new URLSearchParams(params).toString();
+  return api.get(`/reports/stock-activity${qs ? `?${qs}` : ''}`).then(r => r.data);
+};
+
+// Settings — Database Export / Import
+export const exportDatabase = () =>
+  api.get('/settings/export', { responseType: 'blob' }).then(r => r.data);
+
+export const importDatabase = (arrayBuffer) =>
+  api.post('/settings/import', arrayBuffer, {
+    headers: { 'Content-Type': 'application/octet-stream' },
+  }).then(r => r.data);
+
+export const resetAllData = () =>
+  api.post('/settings/reset').then(r => r.data);
 
 export default api;

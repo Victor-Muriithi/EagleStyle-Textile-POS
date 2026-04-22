@@ -16,6 +16,18 @@ function saveZoom(factor) {
   catch { /* non-critical */ }
 }
 
+function isBackendAlreadyRunning() {
+  return new Promise((resolve) => {
+    const req = http.request(
+      { host: 'localhost', port: 8765, path: '/api/health', method: 'GET' },
+      () => resolve(true)
+    );
+    req.on('error', () => resolve(false));
+    req.setTimeout(500, () => { req.destroy(); resolve(false); });
+    req.end();
+  });
+}
+
 function waitForServer(maxAttempts = 30) {
   return new Promise((resolve, reject) => {
     let attempts = 0;
@@ -34,7 +46,7 @@ function waitForServer(maxAttempts = 30) {
       });
       req.end();
     };
-    setTimeout(tryConnect, 800);
+    setTimeout(tryConnect, 200);
   });
 }
 
@@ -47,8 +59,8 @@ async function startBackend() {
   settingsPath  = path.join(dataDir, 'settings.json');
 
   const serverScript = app.isPackaged
-    ? path.join(process.resourcesPath, 'app.asar', 'backend', 'server.js')
-    : path.join(__dirname, '..', 'backend', 'server.js');
+    ? path.join(process.resourcesPath, 'app.asar.unpacked', 'backend', 'server.bundle.cjs')
+    : path.join(__dirname, '..', 'backend', 'server.bundle.cjs');
 
   serverProcess = utilityProcess.fork(serverScript, [], {
     env: {
@@ -57,6 +69,10 @@ async function startBackend() {
       PORT: '8765',
       NODE_ENV: 'production',
       RESOURCES_PATH: process.resourcesPath,
+      // Allow the unpacked backend to resolve node_modules from inside the ASAR archive
+      NODE_PATH: app.isPackaged
+        ? path.join(process.resourcesPath, 'app.asar', 'node_modules')
+        : '',
     },
     stdio: 'pipe',
   });
@@ -70,13 +86,8 @@ async function startBackend() {
 async function createWindow() {
   const isDev = !app.isPackaged;
 
-  if (!isDev) {
-    try {
-      await startBackend();
-    } catch (err) {
-      console.error('Failed to start backend:', err.message);
-    }
-  }
+  // Resolve settings path immediately so zoom works before backend starts
+  if (!settingsPath) settingsPath = path.join(app.getPath('userData'), 'settings.json');
 
   const mainWindow = new BrowserWindow({
     width: 1400,
@@ -92,14 +103,10 @@ async function createWindow() {
     },
   });
 
-  // In dev mode settingsPath isn't set yet — fall back to userData
-  if (!settingsPath) settingsPath = path.join(app.getPath('userData'), 'settings.json');
-
   mainWindow.webContents.on('did-finish-load', () => {
     mainWindow.webContents.setZoomFactor(loadZoom());
   });
 
-  // Zoom shortcuts — Ctrl+= and Ctrl+Shift+= both map to "plus" on most keyboards
   const zoom = (delta) => {
     const current = mainWindow.webContents.getZoomFactor();
     const next = Math.min(2.0, Math.max(0.3, Math.round((current + delta) * 10) / 10));
@@ -113,13 +120,18 @@ async function createWindow() {
   globalShortcut.register('Control+0',       () => { mainWindow.webContents.setZoomFactor(0.8); saveZoom(0.8); });
 
   if (isDev) {
-    // Dev: frontend dev server at 3000, backend at 8765 (started by npm run dev)
     mainWindow.loadURL('http://localhost:3000');
     mainWindow.webContents.openDevTools();
+    // Start the backend if it isn't already running (e.g. when using electron-only)
+    isBackendAlreadyRunning().then((running) => {
+      if (!running) startBackend().catch(err => console.error('Backend start failed:', err.message));
+    });
   } else {
-    // Production: load built HTML directly (API calls go to http://localhost:8765/api)
-    const indexHtml = path.join(process.resourcesPath, 'app.asar', 'dist', 'index.html');
+    // Show window immediately — React app polls /api/health and shows a loading state
+    const indexHtml = path.join(app.getAppPath(), 'dist', 'index.html');
     mainWindow.loadFile(indexHtml);
+    // Start backend in background — does not block window display
+    startBackend().catch(err => console.error('Backend start failed:', err.message));
   }
 }
 

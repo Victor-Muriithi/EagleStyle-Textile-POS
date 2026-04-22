@@ -11,6 +11,8 @@ import CustomersView from './components/CustomersView';
 import HRView from './components/HRView';
 import WarehouseView from './components/WarehouseView';
 
+import api from './utils/api';
+
 const INACTIVITY_MS = 30 * 60 * 1000; // 30 minutes
 
 const viewTitles = {
@@ -37,7 +39,26 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(getStoredUser);
   const [activeView, setActiveView]   = useState('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [serverReady, setServerReady] = useState(false);
   const inactivityTimer = useRef(null);
+
+  // Poll backend health until ready — shows loading overlay instead of blank/error screen
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      while (!cancelled) {
+        try {
+          await api.get('/health');
+          if (!cancelled) setServerReady(true);
+          return;
+        } catch {
+          await new Promise(r => setTimeout(r, 300));
+        }
+      }
+    };
+    poll();
+    return () => { cancelled = true; };
+  }, []);
 
   const handleLogout = useCallback(() => {
     localStorage.removeItem('pos_user');
@@ -67,6 +88,15 @@ export default function App() {
   const handleLogin = (user) => {
     setCurrentUser(user);
   };
+
+  if (!serverReady) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-neutral-900 flex-col gap-4">
+        <div className="w-10 h-10 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
+        <p className="text-neutral-400 text-sm font-medium tracking-wide">Starting up…</p>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return <LoginView onLogin={handleLogin} />;

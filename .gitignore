@@ -11,6 +11,7 @@ node_modules/
 /build
 /out
 /release
+backend/server.bundle.cjs
 
 # SQLite / Databases
 *.db

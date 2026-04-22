@@ -358,5 +358,105 @@ router.get('/monthly', async (req, res) => {
   }
 });
 
+// GET /api/reports/stock-activity — unified ledger: additions + sales + adjustments
+router.get('/stock-activity', async (req, res) => {
+  try {
+    const db = await getDb();
+    const { product_id, color, from, to, limit: lim = 500 } = req.query;
+
+    const dateFilter = (col) => {
+      const parts = [];
+      if (from) parts.push(`DATE(${col}) >= '${from}'`);
+      if (to)   parts.push(`DATE(${col}) <= '${to}'`);
+      return parts.length ? 'AND ' + parts.join(' AND ') : '';
+    };
+    const pidFilter = (col) => product_id ? `AND ${col} = ${Number(product_id)}` : '';
+    const colorFilter = (col) => color ? `AND ${col} = '${color.replace(/'/g,"''")}'` : '';
+
+    // 1. Stock additions (piece goods and material lots)
+    const additions = queryAll(db, `
+      SELECT
+        'in' as event_type,
+        sa.addition_date as event_date,
+        COALESCE(p.name, sa.product_name) as product_name,
+        sa.color,
+        sa.size,
+        sa.quantity as qty,
+        sa.unit,
+        sa.converted_meters,
+        sa.notes,
+        NULL as transaction_number
+      FROM stock_additions sa
+      LEFT JOIN products p ON sa.product_id = p.id
+      WHERE 1=1
+        ${pidFilter('sa.product_id')}
+        ${colorFilter('sa.color')}
+        ${dateFilter('sa.addition_date')}
+      ORDER BY sa.addition_date DESC
+    `);
+
+    // 2. Sales (transaction_items joined with transactions)
+    const sales = queryAll(db, `
+      SELECT
+        'out' as event_type,
+        DATE(t.transaction_date) as event_date,
+        COALESCE(ti.product_name, p.name) as product_name,
+        ti.color,
+        ti.size,
+        -ti.quantity as qty,
+        CASE ti.sale_mode WHEN 'meters' THEN 'm' ELSE COALESCE(p.unit,'pcs') END as unit,
+        NULL as converted_meters,
+        t.transaction_number as notes,
+        t.transaction_number
+      FROM transaction_items ti
+      JOIN transactions t ON ti.transaction_id = t.id
+      LEFT JOIN products p ON ti.product_id = p.id
+      WHERE 1=1
+        ${pidFilter('ti.product_id')}
+        ${colorFilter('ti.color')}
+        ${dateFilter('t.transaction_date')}
+      ORDER BY t.transaction_date DESC
+    `);
+
+    // 3. Manual stock adjustments (non-sale stock_movements)
+    const adjustments = queryAll(db, `
+      SELECT
+        CASE sm.movement_type
+          WHEN 'adjustment_add'    THEN 'in'
+          WHEN 'adjustment_remove' THEN 'out'
+          ELSE sm.movement_type
+        END as event_type,
+        DATE(sm.created_at) as event_date,
+        COALESCE(p.name, sm.product_name) as product_name,
+        sm.color,
+        NULL as size,
+        sm.quantity_change as qty,
+        sm.unit,
+        NULL as converted_meters,
+        sm.reason as notes,
+        NULL as transaction_number
+      FROM stock_movements sm
+      LEFT JOIN products p ON sm.product_id = p.id
+      WHERE sm.movement_type NOT IN ('sale','initial')
+        ${pidFilter('sm.product_id')}
+        ${colorFilter('sm.color')}
+        ${dateFilter('sm.created_at')}
+      ORDER BY sm.created_at DESC
+    `);
+
+    // Merge and sort by date descending
+    const all = [...additions, ...sales, ...adjustments].sort((a, b) => {
+      const da = new Date(a.event_date || 0).getTime();
+      const db2 = new Date(b.event_date || 0).getTime();
+      return db2 - da;
+    }).slice(0, Number(lim));
+
+    res.json(all);
+  } catch (err) {
+    console.error('stock-activity error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 export default router;
 

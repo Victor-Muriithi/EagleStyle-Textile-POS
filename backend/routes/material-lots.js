@@ -83,26 +83,61 @@ router.get('/:id', async (req, res) => {
 // POST /api/material-lots — receive a new lot into warehouse or shop
 router.post('/', async (req, res) => {
   try {
-    const { product_id, color, color_code, length_meters, price_per_meter, location, notes } = req.body;
+    const { product_id, color, color_code, length_meters, price_per_meter, location, notes, kg_weight, lot_date } = req.body;
     if (!product_id || !color || !length_meters) {
       return res.status(400).json({ error: 'product_id, color, and length_meters required' });
     }
-    const len = Number(length_meters);
+    const len  = Number(length_meters);
     const price = price_per_meter !== undefined ? Number(price_per_meter) : 0;
+    const kg    = kg_weight ? Number(kg_weight) : null;
     if (len <= 0) return res.status(400).json({ error: 'length_meters must be > 0' });
 
     const db = await getDb();
-    db.run(
-      `INSERT INTO material_lots
-         (product_id, color, color_code, length_meters, remaining_meters, price_per_meter, location, status, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-      [Number(product_id), color.trim(), color_code?.trim() || null, len, len, price, location || 'warehouse', notes || null]
-    );
+    const product = queryOne(db, 'SELECT * FROM products WHERE id = ?', [Number(product_id)]);
+
+    if (lot_date) {
+      db.run(
+        `INSERT INTO material_lots
+           (product_id, color, color_code, length_meters, remaining_meters, price_per_meter, location, status, notes, kg_weight, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+        [Number(product_id), color.trim(), color_code?.trim() || null, len, len, price, location || 'shop', notes || null, kg, lot_date]
+      );
+    } else {
+      db.run(
+        `INSERT INTO material_lots
+           (product_id, color, color_code, length_meters, remaining_meters, price_per_meter, location, status, notes, kg_weight)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+        [Number(product_id), color.trim(), color_code?.trim() || null, len, len, price, location || 'shop', notes || null, kg]
+      );
+    }
+
+    const lotIdRes = db.exec('SELECT last_insert_rowid()');
+    const lotId = lotIdRes[0]?.values[0]?.[0];
+
     const lot = queryOne(db,
       `SELECT ml.*, p.name as product_name
        FROM material_lots ml JOIN products p ON ml.product_id = p.id
-       WHERE ml.id = last_insert_rowid()`
+       WHERE ml.id = ?`, [lotId]
     );
+
+    // Auto-create stock_addition record
+    const isFleece = product?.name?.toLowerCase().includes('fleece material');
+    const addDate = lot_date ? lot_date.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    try {
+      db.run(
+        `INSERT INTO stock_additions
+           (product_id, material_lot_id, product_name, color, quantity, unit, converted_meters, addition_date, added_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admin')`,
+        [
+          Number(product_id), lotId, product?.name || null, color.trim(),
+          isFleece && kg ? kg : len,
+          isFleece && kg ? 'kg' : 'm',
+          isFleece && kg ? len : null,
+          addDate,
+        ]
+      );
+    } catch { /* stock_additions table may not exist yet — safe to skip */ }
+
     saveDb();
     res.status(201).json(lot);
   } catch (err) {

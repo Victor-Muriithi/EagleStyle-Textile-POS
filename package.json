@@ -1,6 +1,6 @@
 {
   "name": "textile-pos",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Professional Point of Sale system for textile and tailoring businesses",
   "main": "public/electron.cjs",
   "type": "module",
@@ -12,12 +12,15 @@
     "backend": "node backend/server.js",
     "frontend": "vite",
     "build": "vite build",
+    "build-backend": "node scripts/build-backend.mjs",
     "preview": "vite preview",
     "setup-db": "node backend/database.js",
     "electron-dev": "concurrently \"npm run backend\" \"npm run frontend\" \"wait-on http://localhost:3000 && electron .\"",
     "electron-only": "electron .",
-    "electron-build": "npm run build && electron-builder",
-    "electron-build-win": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win",
+    "electron-build": "npm run build && npm run build-backend && electron-builder",
+    "electron-build-win": "npm run build && npm run build-backend && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win",
+    "electron:build": "npm run build && electron-builder",
+    "electron:build:win": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win",
     "lint": "eslint src/",
     "test": "vitest"
   },
@@ -52,42 +55,72 @@
     "wait-on": "^7.1.0"
   },
   "build": {
-    "appId": "com.textilepos.app",
+    "appId": "com.eaglestyle.textilepos",
     "productName": "Textile POS",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/sql.js/**",
+      "backend/**",
+      "database/**"
+    ],
     "directories": {
-      "buildResources": "assets",
       "output": "release"
     },
-    "asarUnpack": [
-      "node_modules/sql.js/dist/sql-wasm.wasm"
-    ],
     "files": [
       "dist/**/*",
-      "node_modules/**/*",
       "package.json",
       "public/electron.cjs",
       "public/preload.cjs",
       "public/icon.ico",
       "public/icon.png",
+      "backend/server.bundle.cjs",
+      "backend/package.json",
       "backend/**/*",
       "database/schema.sql",
-      "database/seed.sql"
+      "database/seed.sql",
+      "node_modules/**/*",
+      "!node_modules/.cache",
+      "!node_modules/**/*.md",
+      "!node_modules/**/*.ts",
+      "!node_modules/**/test/**",
+      "!node_modules/**/tests/**",
+      "!node_modules/**/.bin",
+      "!node_modules/**/*.map",
+      "!node_modules/**/example/**",
+      "!node_modules/**/examples/**",
+      "!node_modules/electron/**",
+      "!node_modules/@electron/**",
+      "!node_modules/electron-builder/**",
+      "!node_modules/vite/**",
+      "!node_modules/@vitejs/**",
+      "!node_modules/tailwindcss/**",
+      "!node_modules/autoprefixer/**",
+      "!node_modules/postcss/**",
+      "!node_modules/concurrently/**",
+      "!node_modules/cross-env/**",
+      "!node_modules/wait-on/**",
+      "!node_modules/vitest/**",
+      "!node_modules/jimp/**",
+      "!node_modules/esbuild/**",
+      "!node_modules/rollup/**"
     ],
     "win": {
       "target": [
         "nsis",
         "portable"
       ],
-      "icon": "public/icon.ico",
-      "artifactName": "${productName}-${version}.${ext}"
+      "icon": "public/icon.ico"
     },
     "nsis": {
       "oneClick": false,
-      "perMachine": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Textile POS"
+      "shortcutName": "Textile POS",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
     }
   }
 }

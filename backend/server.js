@@ -15,6 +15,8 @@ import materialLotsRouter from './routes/material-lots.js';
 import pieceStockRouter from './routes/piece-stock.js';
 import stockTransfersRouter from './routes/stock-transfers.js';
 import variantsRouter from './routes/variants.js';
+import stockAdditionsRouter from './routes/stock-additions.js';
+import settingsRouter from './routes/settings.js';
 
 dotenv.config();
 
@@ -40,6 +42,8 @@ app.use('/api/material-lots', materialLotsRouter);
 app.use('/api/piece-stock', pieceStockRouter);
 app.use('/api/stock-transfers', stockTransfersRouter);
 app.use('/api/variants', variantsRouter);
+app.use('/api/stock-additions', stockAdditionsRouter);
+app.use('/api/settings', settingsRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -55,17 +59,18 @@ app.get('*', (req, res) => {
 
 // Initialize database and start server
 async function start() {
+  // Listen immediately so the health check responds without waiting for DB init
+  app.listen(PORT, () => {
+    console.log(`🚀 Textile POS Backend running on http://localhost:${PORT}`);
+    console.log(`📡 API available at http://localhost:${PORT}/api`);
+  });
+
   try {
     await initializeDatabase();
     await runStartupMigrations();
   } catch (err) {
     console.error('Database initialization error:', err.message);
   }
-
-  app.listen(PORT, () => {
-    console.log(`🚀 Textile POS Backend running on http://localhost:${PORT}`);
-    console.log(`📡 API available at http://localhost:${PORT}/api`);
-  });
 }
 
 start();

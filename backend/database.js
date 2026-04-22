@@ -313,6 +313,32 @@ function runMigrations(database) {
 
   // (Eagle Style product normalisation removed — replaced by _migrateToVariants)
 
+  // ── stock_additions table (idempotent) ───────────────────────────────────
+  try {
+    database.run(`
+      CREATE TABLE IF NOT EXISTS stock_additions (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id       INTEGER NOT NULL,
+        variant_id       INTEGER,
+        material_lot_id  INTEGER,
+        product_name     TEXT,
+        color            TEXT,
+        size             TEXT,
+        quantity         REAL NOT NULL,
+        unit             TEXT NOT NULL DEFAULT 'pcs',
+        converted_meters REAL,
+        addition_date    DATE NOT NULL DEFAULT (date('now')),
+        notes            TEXT,
+        added_by         TEXT DEFAULT 'admin',
+        created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (product_id)      REFERENCES products(id),
+        FOREIGN KEY (variant_id)      REFERENCES variants(id),
+        FOREIGN KEY (material_lot_id) REFERENCES material_lots(id)
+      )
+    `);
+    console.log('✅ Migration: stock_additions table ready');
+  } catch { /* already exists */ }
+
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -962,82 +988,442 @@ function _migrateVariantsV3(database) {
   console.log('✅ _migrateVariantsV3 complete');
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// v4: Complete inventory reset with April 21 2026 stock + stock_additions log
+// ─────────────────────────────────────────────────────────────────────────────
+function _migrationV4(database) {
+  const TODAY = '2026-04-21';
+  const K = 1.62; // kg → meters for Fleece
+
+  // Disable FK for safe wipe
+  database.run('PRAGMA foreign_keys = OFF');
+
+  // Preserve transaction display data then nullify FKs
+  database.run(`UPDATE transaction_items SET product_name = COALESCE((SELECT name FROM products WHERE id = transaction_items.product_id), product_name) WHERE product_id IS NOT NULL`);
+  database.run('UPDATE transaction_items SET product_id = NULL, variant_id = NULL');
+
+  // Wipe all inventory
+  database.run('DELETE FROM stock_additions');
+  database.run('DELETE FROM material_lots');
+  database.run('DELETE FROM piece_stock');
+  database.run('DELETE FROM variants');
+  database.run('DELETE FROM products');
+  console.log('✅ v4: inventory wiped');
+
+  // Seed product groups
+  const PRODUCTS = [
+    ['Sewing Thread',            'pcs', 0],
+    ['Embroidery Thread',        'pcs', 0],
+    ['Fleece Jacket Zip',        'pcs', 0],
+    ['1 Inch Elastic',           'roll', 0],
+    ['1.5 Inch Elastic',         'roll', 0],
+    ['Neck Cord',                'm',   0],
+    ['Fleece Cord',              'm',   0],
+    ['Stoppers',                 'pcs', 0],
+    ['Special Derrick Material', 'm',   1],
+    ['Normal Derrick',           'm',   1],
+    ['Fleece Material',          'm',   1],
+  ];
+  for (const [name, unit, is_material] of PRODUCTS) {
+    database.run('INSERT INTO products (name, unit, is_material, price, stock_quantity) VALUES (?, ?, ?, 0, 0)', [name, unit, is_material]);
+  }
+  console.log('✅ v4: product groups seeded');
+
+  const pid = (name) => {
+    const r = database.exec(`SELECT id FROM products WHERE name='${name.replace(/'/g, "''")}'`);
+    return r[0]?.values[0]?.[0] || null;
+  };
+
+  const addV = (productName, color, size, price, stock, unit) => {
+    const productId = pid(productName);
+    if (!productId) return null;
+    database.run(`INSERT OR IGNORE INTO variants (product_id, color, size, price, stock_quantity, unit) VALUES (?, ?, ?, ?, ?, ?)`,
+      [productId, color, size, price, stock, unit]);
+    const r = database.exec(`SELECT id FROM variants WHERE product_id=${productId} AND color='${color.replace(/'/g,"''")}' AND size='${size.replace(/'/g,"''")}'`);
+    return r[0]?.values[0]?.[0] || null;
+  };
+
+  const addSA = (productId, variantId, lotId, pName, color, size, qty, unit, convertedM, notes) => {
+    database.run(
+      `INSERT INTO stock_additions (product_id, variant_id, material_lot_id, product_name, color, size, quantity, unit, converted_meters, addition_date, notes, added_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin')`,
+      [productId, variantId || null, lotId || null, pName, color || '', size || '', qty, unit, convertedM || null, TODAY, notes || null]
+    );
+  };
+
+  const addLot = (productName, color, orig, rem, price, kg) => {
+    const productId = pid(productName);
+    if (!productId) return;
+    database.run(
+      `INSERT INTO material_lots (product_id, color, length_meters, remaining_meters, price_per_meter, location, status, kg_weight)
+       VALUES (?, ?, ?, ?, ?, 'shop', ?, ?)`,
+      [productId, color, orig, rem, price, rem > 0 ? 'active' : 'depleted', kg || null]
+    );
+    const lotId = database.exec('SELECT last_insert_rowid()')[0]?.values[0]?.[0];
+    const isFleece = productName.includes('Fleece Material');
+    addSA(productId, null, lotId, productName, color, '', isFleece ? kg : orig, isFleece ? 'kg' : 'm', isFleece ? orig : null, null);
+  };
+
+  // ── Sewing Thread (65 each) — sold: Black -3, Navy-599 -2, Royal Blue-549 -1 ──
+  const stId = pid('Sewing Thread');
+  const stData = [
+    { color: 'White',          stock: 120,       initial: 120 },
+    { color: 'Royal Blue-549', stock: 120 - 1,   initial: 120 },
+    { color: 'Red-112',        stock: 120,       initial: 120 },
+    { color: 'Black',          stock: 240 - 3,   initial: 240 },
+    { color: 'Navy-599',       stock: 120 - 2,   initial: 120 },
+    { color: 'Green-220',      stock: 120,       initial: 120 },
+  ];
+  for (const v of stData) {
+    const vid = addV('Sewing Thread', v.color, '', 65, v.stock, 'pcs');
+    if (vid) addSA(stId, vid, null, 'Sewing Thread', v.color, '', v.initial, 'pcs', null, null);
+  }
+
+  // ── Embroidery Thread (290 each) ─────────────────────────────────────────
+  const etId = pid('Embroidery Thread');
+  const etData = [
+    { color: 'Black',          stock: 120, price: 290 },
+    { color: 'Red-563',        stock: 120, price: 290 },
+    { color: 'Royal Blue-693', stock: 80,  price: 290 },
+    { color: 'Yellow-521',     stock: 120, price: 290 },
+    { color: 'White-B242',     stock: 120, price: 290 },
+  ];
+  for (const v of etData) {
+    const vid = addV('Embroidery Thread', v.color, '', v.price, v.stock, 'pcs');
+    if (vid) addSA(etId, vid, null, 'Embroidery Thread', v.color, '', v.stock, 'pcs', null, null);
+  }
+
+  // ── Fleece Jacket Zip (20 each) — sold: White/32 -1 ──────────────────────
+  const fjzId = pid('Fleece Jacket Zip');
+  const fjzData = [
+    { color: 'Royal Blue', size: '32', stock: 100,        initial: 100  },
+    { color: 'Red',        size: '30', stock: 100,        initial: 100  },
+    { color: 'Green',      size: '30', stock: 100,        initial: 100  },
+    { color: 'Navy',       size: '32', stock: 100,        initial: 100  },
+    { color: 'White',      size: '24', stock: 2300,       initial: 2300 },
+    { color: 'White',      size: '26', stock: 700,        initial: 700  },
+    { color: 'White',      size: '28', stock: 2000,       initial: 2000 },
+    { color: 'White',      size: '30', stock: 2000,       initial: 2000 },
+    { color: 'White',      size: '32', stock: 2040 - 1,   initial: 2040 },
+  ];
+  for (const v of fjzData) {
+    const vid = addV('Fleece Jacket Zip', v.color, v.size, 20, v.stock, 'pcs');
+    if (vid) addSA(fjzId, vid, null, 'Fleece Jacket Zip', v.color, v.size, v.initial, 'pcs', null, null);
+  }
+
+  // ── 1 Inch Elastic (230/roll, 50 rolls) ──────────────────────────────────
+  const e1Id = pid('1 Inch Elastic');
+  const e1Vid = addV('1 Inch Elastic', 'White', '', 230, 50, 'roll');
+  if (e1Vid) addSA(e1Id, e1Vid, null, '1 Inch Elastic', 'White', '', 50, 'roll', null, null);
+
+  // ── 1.5 Inch Elastic (280/roll, 50 rolls, sold 1) ────────────────────────
+  const e15Id = pid('1.5 Inch Elastic');
+  const e15Vid = addV('1.5 Inch Elastic', 'White', '', 280, 50 - 1, 'roll');
+  if (e15Vid) addSA(e15Id, e15Vid, null, '1.5 Inch Elastic', 'White', '', 50, 'roll', null, null);
+
+  // ── Neck Cord (8/m, 350/piece, 44m per piece × 75 = 3300m) ──────────────
+  const ncId = pid('Neck Cord');
+  const ncVid = addV('Neck Cord', '', '', 8, 75 * 44, 'm');
+  if (ncId) {
+    database.run('UPDATE products SET bulk_price = ?, bulk_qty = ?, bulk_label = ? WHERE id = ?', [350, 44, 'per piece (44m)', ncId]);
+  }
+  if (ncVid) addSA(ncId, ncVid, null, 'Neck Cord', '', '', 3300, 'm', null, '75 pieces × 44m');
+
+  // ── Fleece Cord (8/m, 750/100m — 3×1000m + 1×600m = 3600m, sold 100m) ──
+  const fcId = pid('Fleece Cord');
+  const fcVid = addV('Fleece Cord', '', '', 8, 3600 - 100, 'm');
+  if (fcId) {
+    database.run('UPDATE products SET bulk_price = ?, bulk_qty = ?, bulk_label = ? WHERE id = ?', [750, 100, 'per 100m', fcId]);
+  }
+  if (fcVid) {
+    for (const [initial, label] of [[1000, 'Roll 1 (1000m)'], [1000, 'Roll 2 (1000m)'], [1000, 'Roll 3 (1000m)'], [600, 'Roll 4 (600m)']]) {
+      addSA(fcId, fcVid, null, 'Fleece Cord', '', '', initial, 'm', null, label);
+    }
+  }
+
+  // ── Stoppers (5 each — 5 pkts × 500 = 2500) ─────────────────────────────
+  const spId = pid('Stoppers');
+  const spVid = addV('Stoppers', 'Black', '', 5, 2500, 'pcs');
+  if (spVid) addSA(spId, spVid, null, 'Stoppers', 'Black', '', 2500, 'pcs', null, '5 packets × 500pcs');
+
+  // ── Special Derrick Material (220/m) — sold: Red -12.25m, Navy -1.5m ─────
+  for (const color of ['Red', 'Maroon', 'Royal Blue', 'Sky Blue', 'Green', 'Navy']) {
+    addV('Special Derrick Material', color, '', 220, 0, 'm');
+  }
+  addLot('Special Derrick Material', 'Red',        63,   63 - 12.25, 220);
+  addLot('Special Derrick Material', 'Red',        65,   65,         220);
+  addLot('Special Derrick Material', 'Red',        62,   62,         220);
+  addLot('Special Derrick Material', 'Maroon',     67,   67,         220);
+  addLot('Special Derrick Material', 'Maroon',     63,   63,         220);
+  addLot('Special Derrick Material', 'Maroon',     64,   64,         220);
+  addLot('Special Derrick Material', 'Maroon',     62,   62,         220);
+  addLot('Special Derrick Material', 'Royal Blue', 64,   64,         220);
+  addLot('Special Derrick Material', 'Royal Blue', 64,   64,         220);
+  addLot('Special Derrick Material', 'Royal Blue', 74,   74,         220);
+  addLot('Special Derrick Material', 'Royal Blue', 74,   74,         220);
+  addLot('Special Derrick Material', 'Royal Blue', 69,   69,         220);
+  addLot('Special Derrick Material', 'Sky Blue',   62,   62,         220);
+  addLot('Special Derrick Material', 'Sky Blue',   62,   62,         220);
+  addLot('Special Derrick Material', 'Sky Blue',   61,   61,         220);
+  addLot('Special Derrick Material', 'Sky Blue',   65,   65,         220);
+  addLot('Special Derrick Material', 'Green',      63,   63,         220);
+  addLot('Special Derrick Material', 'Green',      63,   63,         220);
+  addLot('Special Derrick Material', 'Green',      63,   63,         220);
+  addLot('Special Derrick Material', 'Green',      61,   61,         220);
+  addLot('Special Derrick Material', 'Green',      61,   61,         220);
+  addLot('Special Derrick Material', 'Navy',       63,   63 - 1.5,   220);
+  addLot('Special Derrick Material', 'Navy',       54,   54,         220);
+  addLot('Special Derrick Material', 'Navy',       62,   62,         220);
+  addLot('Special Derrick Material', 'Navy',       62,   62,         220);
+  addLot('Special Derrick Material', 'Navy',       61,   61,         220);
+  addLot('Special Derrick Material', 'Navy',       63,   63,         220);
+  addLot('Special Derrick Material', 'Navy',       63,   63,         220);
+  addLot('Special Derrick Material', 'Navy',       61,   61,         220);
+  console.log('✅ v4: Special Derrick Material seeded (29 lots)');
+
+  // ── Normal Derrick (240/m) ────────────────────────────────────────────────
+  addV('Normal Derrick', 'Navy', '', 240, 0, 'm');
+  for (const m of [70, 69, 71, 73, 59]) addLot('Normal Derrick', 'Navy', m, m, 240);
+  console.log('✅ v4: Normal Derrick seeded (5 lots)');
+
+  // ── Fleece Material (460/m, input in kg) ─────────────────────────────────
+  for (const color of ['Royal Blue','Red','Brown','Sky Blue','Purple','Green','Wine Red','Navy','Black','Maroon','Beige']) {
+    addV('Fleece Material', color, '', 460, 0, 'm');
+  }
+  const fleeceLots = [
+    { color: 'Royal Blue', kg: 24.6 }, { color: 'Red',      kg: 24   },
+    { color: 'Red',        kg: 24   }, { color: 'Red',      kg: 23   },
+    { color: 'Brown',      kg: 25.1 }, { color: 'Sky Blue', kg: 22.1 },
+    { color: 'Sky Blue',   kg: 24.1 }, { color: 'Purple',   kg: 24.5 },
+    { color: 'Green',      kg: 23.8 }, { color: 'Green',    kg: 24.3 },
+    { color: 'Wine Red',   kg: 23.5 }, { color: 'Navy',     kg: 26.3 },
+    { color: 'Black',      kg: 24.3 }, { color: 'Maroon',   kg: 24.2 },
+    { color: 'Beige',      kg: 24   },
+  ];
+  for (const { color, kg } of fleeceLots) {
+    const m = Math.round(kg * K * 10) / 10;
+    addLot('Fleece Material', color, m, m, 460, kg);
+  }
+  console.log('✅ v4: Fleece Material seeded (15 lots)');
+
+  // Rebind transaction_items to new product IDs
+  database.run(`UPDATE transaction_items SET product_id = (SELECT id FROM products WHERE name = transaction_items.product_name) WHERE product_name IS NOT NULL AND product_name != ''`);
+  console.log('✅ v4: transaction items rebound to new product IDs');
+
+  database.run('PRAGMA foreign_keys = ON');
+  console.log('✅ _migrationV4 complete');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shared wipe helper — called by both migration and the Settings reset endpoint
+// ─────────────────────────────────────────────────────────────────────────────
+export function wipeAllData(database) {
+  database.run('PRAGMA foreign_keys = OFF');
+  for (const t of [
+    'transaction_items','transactions',
+    'stock_additions','stock_movements',
+    'material_lots','piece_stock','stock_transfers',
+    'variants','products','customers',
+  ]) {
+    try { database.run(`DELETE FROM ${t}`); } catch {}
+    try { database.run(`DELETE FROM sqlite_sequence WHERE name='${t}'`); } catch {}
+  }
+  database.run('PRAGMA foreign_keys = ON');
+  console.log('✅ wipeAllData: all data cleared');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v6: Wipe all inventory, transactions, stock — bare-bone fresh start
+// ─────────────────────────────────────────────────────────────────────────────
+function _migrationV6(database) {
+  wipeAllData(database);
+  console.log('✅ v6: bare-bone start');
+}
+
+// v7: force another wipe for installs where v6 already ran with old data
+function _migrationV7(database) {
+  wipeAllData(database);
+  console.log('✅ v7: bare-bone start (force re-wipe)');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v5: Fix material lot colours — re-seed Fleece, Special Derrick, Normal Derrick
+//     with correct per-roll colours, dated 2026-04-12
+// ─────────────────────────────────────────────────────────────────────────────
+function _migrationV5(database) {
+  const STOCK_DATE = '2026-04-12';
+  const K = 1.62;
+
+  const pid = (name) => {
+    const r = database.exec(`SELECT id FROM products WHERE name='${name.replace(/'/g, "''")}'`);
+    return r[0]?.values[0]?.[0] || null;
+  };
+
+  const fleeceId = pid('Fleece Material');
+  const sdrkId   = pid('Special Derrick Material');
+  const ndrkId   = pid('Normal Derrick');
+
+  if (!fleeceId || !sdrkId || !ndrkId) {
+    console.error('❌ v5: required products not found, skipping');
+    return;
+  }
+
+  // Wipe existing lots + stock_additions for these products
+  database.run(`DELETE FROM material_lots WHERE product_id IN (${fleeceId},${sdrkId},${ndrkId})`);
+  database.run(`DELETE FROM stock_additions WHERE product_id IN (${fleeceId},${sdrkId},${ndrkId})`);
+  console.log('✅ v5: wiped old lots and stock_additions');
+
+  const addLot = (productId, pName, color, origM, remM, price, kg) => {
+    database.run(
+      `INSERT INTO material_lots
+         (product_id, color, length_meters, remaining_meters, price_per_meter, location, status, kg_weight, created_at)
+       VALUES (?, ?, ?, ?, ?, 'shop', ?, ?, ?)`,
+      [productId, color, origM, remM, price, remM > 0 ? 'active' : 'depleted', kg || null, STOCK_DATE + ' 08:00:00']
+    );
+    const lotId = database.exec('SELECT last_insert_rowid()')[0]?.values[0]?.[0];
+    const isFleece = productId === fleeceId;
+    database.run(
+      `INSERT INTO stock_additions
+         (product_id, material_lot_id, product_name, color, quantity, unit, converted_meters, addition_date, added_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admin')`,
+      [productId, lotId, pName, color,
+       isFleece ? kg : origM,
+       isFleece ? 'kg' : 'm',
+       isFleece ? origM : null,
+       STOCK_DATE]
+    );
+    return lotId;
+  };
+
+  // ── Fleece Material — 15 rolls (remaining = original, no sales yet) ────────
+  for (const { color, kg } of [
+    { color: 'Royal Blue', kg: 24.6 },
+    { color: 'Red',        kg: 24   },
+    { color: 'Red',        kg: 24   },
+    { color: 'Red',        kg: 23   },
+    { color: 'Brown',      kg: 25.1 },
+    { color: 'Sky Blue',   kg: 22.1 },
+    { color: 'Sky Blue',   kg: 24.1 },
+    { color: 'Purple',     kg: 24.5 },
+    { color: 'Green',      kg: 23.8 },
+    { color: 'Green',      kg: 24.3 },
+    { color: 'Wine Red',   kg: 23.5 },
+    { color: 'Navy',       kg: 26.3 },
+    { color: 'Black',      kg: 24.3 },
+    { color: 'Maroon',     kg: 24.2 },
+    { color: 'Beige',      kg: 24   },
+  ]) {
+    const m = Math.round(kg * K * 10) / 10;
+    addLot(fleeceId, 'Fleece Material', color, m, m, 460, kg);
+  }
+  console.log('✅ v5: 15 Fleece Material lots seeded (correct colors)');
+
+  // ── Special Derrick Material — 29 rolls ────────────────────────────────────
+  // Red lot 1:  63m orig → 50.75m rem (11m + 1.25m sold Apr 15)
+  // Navy lot 1: 63m orig → 61.5m rem (1.5m sold Apr 16)
+  let redLot1Id = null, navyLot1Id = null;
+  let redSeen = false, navySeen = false;
+  for (const { color, orig, rem } of [
+    { color: 'Red',        orig: 63, rem: 63 - 12.25 },
+    { color: 'Red',        orig: 65, rem: 65 },
+    { color: 'Red',        orig: 62, rem: 62 },
+    { color: 'Maroon',     orig: 67, rem: 67 },
+    { color: 'Maroon',     orig: 63, rem: 63 },
+    { color: 'Maroon',     orig: 64, rem: 64 },
+    { color: 'Maroon',     orig: 62, rem: 62 },
+    { color: 'Royal Blue', orig: 64, rem: 64 },
+    { color: 'Royal Blue', orig: 64, rem: 64 },
+    { color: 'Royal Blue', orig: 74, rem: 74 },
+    { color: 'Royal Blue', orig: 74, rem: 74 },
+    { color: 'Royal Blue', orig: 69, rem: 69 },
+    { color: 'Sky Blue',   orig: 62, rem: 62 },
+    { color: 'Sky Blue',   orig: 62, rem: 62 },
+    { color: 'Sky Blue',   orig: 61, rem: 61 },
+    { color: 'Sky Blue',   orig: 65, rem: 65 },
+    { color: 'Green',      orig: 63, rem: 63 },
+    { color: 'Green',      orig: 63, rem: 63 },
+    { color: 'Green',      orig: 63, rem: 63 },
+    { color: 'Green',      orig: 61, rem: 61 },
+    { color: 'Green',      orig: 61, rem: 61 },
+    { color: 'Navy',       orig: 63, rem: 63 - 1.5 },
+    { color: 'Navy',       orig: 54, rem: 54 },
+    { color: 'Navy',       orig: 62, rem: 62 },
+    { color: 'Navy',       orig: 62, rem: 62 },
+    { color: 'Navy',       orig: 61, rem: 61 },
+    { color: 'Navy',       orig: 63, rem: 63 },
+    { color: 'Navy',       orig: 63, rem: 63 },
+    { color: 'Navy',       orig: 61, rem: 61 },
+  ]) {
+    const lotId = addLot(sdrkId, 'Special Derrick Material', color, orig, rem, 220, null);
+    if (color === 'Red'  && !redSeen)  { redLot1Id  = lotId; redSeen  = true; }
+    if (color === 'Navy' && !navySeen) { navyLot1Id = lotId; navySeen = true; }
+  }
+  console.log('✅ v5: 29 Special Derrick lots seeded');
+
+  // ── Normal Derrick — 5 rolls ───────────────────────────────────────────────
+  for (const m of [70, 69, 71, 73, 59]) {
+    addLot(ndrkId, 'Normal Derrick', 'Navy', m, m, 240, null);
+  }
+  console.log('✅ v5: 5 Normal Derrick lots seeded');
+
+  // ── Re-link existing transactions to the new lot IDs ──────────────────────
+  if (redLot1Id) {
+    database.run(
+      `UPDATE transaction_items SET lot_id = ?
+       WHERE color = 'Red' AND transaction_id IN (
+         SELECT id FROM transactions
+         WHERE transaction_number IN ('TXN-20260415-0002','TXN-20260415-0003')
+       )`,
+      [redLot1Id]
+    );
+    console.log('✅ v5: Red Derrick sale items relinked to lot ' + redLot1Id);
+  }
+  if (navyLot1Id) {
+    database.run(
+      `UPDATE transaction_items SET lot_id = ?
+       WHERE color = 'Navy' AND transaction_id IN (
+         SELECT id FROM transactions WHERE transaction_number = 'TXN-20260416-0002'
+       )`,
+      [navyLot1Id]
+    );
+    console.log('✅ v5: Navy Derrick sale item relinked to lot ' + navyLot1Id);
+  }
+
+  console.log('✅ _migrationV5 complete');
+}
+
 export async function initializeDatabase() {
   const database = await getDb();
 
-  // Run schema
+  // Create / update schema (idempotent)
   const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
   database.run(schema);
-  console.log('✅ Database schema created successfully');
 
-  // Run migrations
+  // Run lightweight schema migrations first — this creates app_config and other tables
   runMigrations(database);
 
-  // ── Variants migration — wipe old products, reseed as item groups + variants ──
-  const variantsCheck = database.exec(`SELECT value FROM app_config WHERE key='schema_variants_v1'`);
-  const variantsDone = variantsCheck[0]?.values[0]?.[0] === '1';
-  if (!variantsDone) {
-    // Only run seed.sql on first boot (before variants system)
-    const seed = fs.readFileSync(SEED_PATH, 'utf8');
-    database.run(seed);
-    console.log('✅ Seed data loaded');
-
-    try {
-      _migrateToVariants(database);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('schema_variants_v1', '1')`);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('real_inventory_v1', '1')`);
-      console.log('✅ Schema variants migration complete');
-    } catch (err) {
-      console.error('❌ Variants migration error:', err.message);
-    }
+  // Now mark every old data-seeding migration as done so they never run
+  const ALL_FLAGS = [
+    'schema_variants_v1','real_inventory_v1','seed_cleanup_v1',
+    'schema_variants_v2','schema_variants_v3',
+    'schema_v4','schema_v5','schema_v6','schema_v7',
+  ];
+  for (const key of ALL_FLAGS) {
+    database.run(`INSERT OR IGNORE INTO app_config (key, value) VALUES ('${key}', '1')`);
   }
 
-  // ── Cleanup: remove old per-color products with SKUs (added by seed.sql re-runs) ──
-  const cleanupCheck = database.exec(`SELECT value FROM app_config WHERE key='seed_cleanup_v1'`);
-  const cleanupDone = cleanupCheck[0]?.values[0]?.[0] === '1';
-  if (!cleanupDone) {
-    try {
-      database.run(`DELETE FROM products WHERE sku IS NOT NULL AND sku != ''`);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('seed_cleanup_v1', '1')`);
-      console.log('✅ Cleaned up old SKU-based products');
-    } catch (err) {
-      console.error('❌ Seed cleanup error:', err.message);
-    }
+  // Wipe everything on first launch of v1.1 — forces a clean start
+  const v8Done = database.exec(
+    `SELECT value FROM app_config WHERE key='schema_v8'`
+  )[0]?.values[0]?.[0] === '1';
+  if (!v8Done) {
+    _migrationV6(database); // reuse wipe helper
+    database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('schema_v8', '1')`);
+    console.log('✅ v8: data wiped for clean v1.1 start');
   }
 
-  // ── v2: White Fleece Jacket Zip variants + historical transactions ─────────
-  const v2Check = database.exec(`SELECT value FROM app_config WHERE key='schema_variants_v2'`);
-  const v2Done = v2Check[0]?.values[0]?.[0] === '1';
-  if (!v2Done) {
-    try {
-      _migrateVariantsV2(database);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('schema_variants_v2', '1')`);
-      console.log('✅ v2 migration complete');
-    } catch (err) {
-      console.error('❌ v2 migration error:', err.message);
-    }
-  }
-
-  // ── v3: Fleece Material product + all material lots reseeded ──────────────
-  const v3Check = database.exec(`SELECT value FROM app_config WHERE key='schema_variants_v3'`);
-  const v3Done = v3Check[0]?.values[0]?.[0] === '1';
-  if (!v3Done) {
-    try {
-      _migrateVariantsV3(database);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('schema_variants_v3', '1')`);
-      console.log('✅ v3 migration complete');
-    } catch (err) {
-      console.error('❌ v3 migration error:', err.message);
-    }
-  }
-
-  // Save to disk
   saveDb();
-
-  const result = database.exec('SELECT COUNT(*) as count FROM products');
-  const count = result[0]?.values[0]?.[0] || 0;
-  console.log(`📦 Products in database: ${count}`);
-  console.log('✅ Database initialization complete');
+  console.log('✅ Database ready');
 }
 
 // Run migrations on every server start (idempotent)
@@ -1045,46 +1431,19 @@ export async function runStartupMigrations() {
   const database = await getDb();
   runMigrations(database);
 
-  // Cleanup old SKU-based products if not done yet
-  const cleanupCheck = database.exec(`SELECT value FROM app_config WHERE key='seed_cleanup_v1'`);
-  const cleanupDone = cleanupCheck[0]?.values[0]?.[0] === '1';
-  if (!cleanupDone) {
-    try {
-      database.run(`DELETE FROM products WHERE sku IS NOT NULL AND sku != ''`);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('seed_cleanup_v1', '1')`);
-      console.log('✅ Cleaned up old SKU-based products');
-    } catch (err) {
-      console.error('❌ Seed cleanup error:', err.message);
-    }
-  }
-
-  // v2: White Fleece Jacket Zip variants + historical transactions
-  const v2Check = database.exec(`SELECT value FROM app_config WHERE key='schema_variants_v2'`);
-  const v2Done = v2Check[0]?.values[0]?.[0] === '1';
-  if (!v2Done) {
-    try {
-      _migrateVariantsV2(database);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('schema_variants_v2', '1')`);
-      console.log('✅ v2 migration complete');
-    } catch (err) {
-      console.error('❌ v2 migration error:', err.message);
-    }
-  }
-
-  // v3: Fleece Material product + all material lots reseeded
-  const v3Check = database.exec(`SELECT value FROM app_config WHERE key='schema_variants_v3'`);
-  const v3Done = v3Check[0]?.values[0]?.[0] === '1';
-  if (!v3Done) {
-    try {
-      _migrateVariantsV3(database);
-      database.run(`INSERT OR REPLACE INTO app_config (key, value) VALUES ('schema_variants_v3', '1')`);
-      console.log('✅ v3 migration complete');
-    } catch (err) {
-      console.error('❌ v3 migration error:', err.message);
-    }
-  }
-
   saveDb();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Live database replacement — used by the Settings → Import DB feature
+// ─────────────────────────────────────────────────────────────────────────────
+export async function importDatabase(buffer) {
+  if (!SQL) await getDb(); // ensure SQL engine is initialised
+  const newDb = new SQL.Database(buffer);
+  newDb.run('PRAGMA foreign_keys = ON');
+  db = newDb;
+  saveDb();
+  console.log('✅ Database replaced via import');
 }
 
 // Run if called directly

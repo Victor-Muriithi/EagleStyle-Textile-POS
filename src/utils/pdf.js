@@ -100,7 +100,11 @@ export async function generateReceiptPDF(transaction) {
   let y = 3;
 
   // ── Logo (greyscale, no background) ──────────────────────────────────────
-  const logoBase64 = await loadLogoGreyscale('/eagle-style-logo.png');
+  // In the packaged Electron app pages load via file://, so use absolute URL
+  const isFile = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  const logoBase64 = await loadLogoGreyscale(
+    isFile ? 'http://localhost:8765/eagle-style-logo.png' : '/eagle-style-logo.png'
+  );
   if (logoBase64) {
     const logoW = 18;
     const logoH = 18;
