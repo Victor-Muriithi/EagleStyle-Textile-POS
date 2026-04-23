@@ -4,7 +4,7 @@ import {
   CreditCard, Banknote, Smartphone, ChevronDown,
   Clock, CheckCircle, User, Plus, Trash2, Upload, FileText,
 } from 'lucide-react';
-import { getTransactions, getTransaction, updateTransaction, createTransaction, getProducts, getVariants } from '../utils/api';
+import { getTransactions, getTransaction, updateTransaction, deleteTransaction, createTransaction, getProducts, getVariants } from '../utils/api';
 import { formatCurrency, formatDateTime } from '../utils/formatter';
 import { downloadReceipt, printReceipt } from '../utils/pdf';
 
@@ -28,6 +28,9 @@ export default function TransactionHistory() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [markingPaid, setMarkingPaid] = useState(null);
+  const [deletingTxn, setDeletingTxn] = useState(null); // txn to confirm-delete
+  // Per-row dropdown open state for manual items: { [rowIndex]: { prod: bool, color: bool } }
+  const [rowDropOpen, setRowDropOpen] = useState({});
 
   // ── Manual / Past Transaction modal ──────────────────────────────────────
   const [showManual,    setShowManual]    = useState(false);
@@ -99,6 +102,19 @@ export default function TransactionHistory() {
     }
   };
 
+  const handleDeleteTxn = async () => {
+    if (!deletingTxn) return;
+    try {
+      await deleteTransaction(deletingTxn.id);
+      setTransactions(prev => prev.filter(t => t.id !== deletingTxn.id));
+      if (selectedTxn?.id === deletingTxn.id) setSelectedTxn(null);
+    } catch (err) {
+      console.error('Failed to delete transaction:', err);
+    } finally {
+      setDeletingTxn(null);
+    }
+  };
+
   const handleViewDetail = async (txn, showModal = false) => {
     setDetailLoading(true);
     try {
@@ -114,14 +130,14 @@ export default function TransactionHistory() {
   const totalRevenue = filtered.reduce((sum, t) => sum + Number(t.total), 0);
 
   // ── Manual transaction helpers ────────────────────────────────────────────
-  const openManual = async () => {
+  const openManual = () => {
     setManualDate(new Date().toISOString().slice(0,10));
     setManualCustomer(''); setManualPayment('Cash'); setManualError('');
+    setRowDropOpen({});
     setManualItems([{ product_name:'', color:'', size:'', quantity:'', unit_price:'', is_material:false, sale_mode:'unit' }]);
     setShowManual(true);
-    if (allProducts.length === 0) {
-      try { setAllProducts(await getProducts()); } catch {}
-    }
+    // Always refresh product list — fire-and-forget so the modal opens instantly
+    getProducts().then(setAllProducts).catch(() => {});
   };
 
   const updateManualItem = (i, field, val) =>
@@ -468,6 +484,13 @@ export default function TransactionHistory() {
                                 >
                                   <Eye className="w-4 h-4" />
                                 </button>
+                                <button
+                                  onClick={() => setDeletingTxn(txn)}
+                                  className="p-1.5 rounded-lg text-neutral-300 hover:text-danger-500 hover:bg-danger-500/10 transition-all"
+                                  title="Delete transaction"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -537,6 +560,29 @@ export default function TransactionHistory() {
         />
       )}
 
+      {/* ── Delete Confirmation ── */}
+      {deletingTxn && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm mx-4 p-6">
+            <h3 className="font-heading font-bold text-lg text-neutral-800 mb-2">Delete Transaction?</h3>
+            <p className="text-sm text-neutral-500 mb-1">
+              Receipt <span className="font-mono font-semibold text-neutral-700">{deletingTxn.transaction_number}</span>
+            </p>
+            <p className="text-xs text-neutral-400 mb-5">This removes the record permanently. Stock is <strong>not</strong> reversed.</p>
+            <div className="flex gap-3">
+              <button onClick={() => setDeletingTxn(null)}
+                className="flex-1 py-2.5 border border-neutral-200 rounded-xl text-sm font-medium text-neutral-700 hover:bg-neutral-50 transition-all">
+                Cancel
+              </button>
+              <button onClick={handleDeleteTxn}
+                className="flex-1 py-2.5 bg-danger-500 text-white rounded-xl text-sm font-semibold hover:bg-danger-600 transition-all">
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Manual / Past Transaction Modal ──────────────────────────────── */}
       {showManual && (
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm p-4 pt-10 overflow-y-auto">
@@ -585,57 +631,122 @@ export default function TransactionHistory() {
                 </div>
                 {/* Column headers */}
                 <div className="grid grid-cols-12 gap-1.5 mb-1.5 px-1">
-                  {['Product', 'Colour', 'Size', 'Qty', 'Price (Ksh)', ''].map((h, i) => (
-                    <div key={i} className={`text-[10px] font-semibold text-neutral-400 uppercase tracking-wide ${i === 0 ? 'col-span-4' : i === 1 ? 'col-span-2' : i === 2 ? 'col-span-2' : i === 3 ? 'col-span-1' : i === 4 ? 'col-span-2' : 'col-span-1'}`}>{h}</div>
+                  {['Product', 'Colour', 'Qty', 'Price (Ksh)', ''].map((h, i) => (
+                    <div key={i} className={`text-[10px] font-semibold text-neutral-400 uppercase tracking-wide
+                      ${i === 0 ? 'col-span-5' : i === 1 ? 'col-span-3' : i === 2 ? 'col-span-1' : i === 3 ? 'col-span-2' : 'col-span-1'}`}>{h}</div>
                   ))}
                 </div>
-                <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                  {manualItems.map((row, i) => (
-                    <div key={i} className="grid grid-cols-12 gap-1.5 items-center">
-                      {/* Product */}
-                      <div className="col-span-4">
-                        <input list={`prod-list-${i}`} value={row.product_name}
-                          onChange={e => updateManualItem(i, 'product_name', e.target.value)}
-                          placeholder="Product name"
-                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
-                        <datalist id={`prod-list-${i}`}>
-                          {allProducts.map(p => <option key={p.id} value={p.name} />)}
-                        </datalist>
+                <div className="space-y-1.5">
+                  {manualItems.map((row, i) => {
+                    const selProd  = allProducts.find(p => p.name === row.product_name);
+                    const variants = selProd?.variants || [];
+                    const colors   = [...new Set(variants.map(v => v.color).filter(Boolean))];
+                    const prodOpen  = rowDropOpen[i]?.prod  || false;
+                    const colorOpen = rowDropOpen[i]?.color || false;
+                    const setDrop = (field, val) =>
+                      setRowDropOpen(prev => ({ ...prev, [i]: { ...(prev[i] || {}), [field]: val } }));
+
+                    const filtProd  = allProducts.filter(p => !row.product_name || p.name.toLowerCase().includes(row.product_name.toLowerCase()));
+                    const filtColor = colors.filter(c => !row.color || c.toLowerCase().includes(row.color.toLowerCase()));
+
+                    const selectProduct = (p) => {
+                      const vs = p.variants || [];
+                      const defaultVariant = vs.length === 1 ? vs[0] : null;
+                      setManualItems(prev => prev.map((r, idx) => idx !== i ? r : {
+                        ...r,
+                        product_name: p.name,
+                        color: defaultVariant?.color || '',
+                        unit_price: defaultVariant ? String(defaultVariant.price) : '',
+                        is_material: p.is_material === 1,
+                      }));
+                      setDrop('prod', false);
+                    };
+
+                    const selectColor = (color) => {
+                      const v = variants.find(x => x.color === color);
+                      setManualItems(prev => prev.map((r, idx) => idx !== i ? r : {
+                        ...r,
+                        color,
+                        unit_price: v ? String(v.price) : r.unit_price,
+                      }));
+                      setDrop('color', false);
+                    };
+
+                    return (
+                      <div key={i} className="grid grid-cols-12 gap-1.5 items-start">
+                        {/* Product */}
+                        <div className="col-span-5 relative">
+                          <input
+                            value={row.product_name}
+                            onChange={e => { updateManualItem(i, 'product_name', e.target.value); setDrop('prod', true); }}
+                            onFocus={() => setDrop('prod', true)}
+                            onBlur={() => setTimeout(() => setDrop('prod', false), 150)}
+                            placeholder="Search product…"
+                            className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                          />
+                          {prodOpen && filtProd.length > 0 && (
+                            <ul className="absolute z-[200] left-0 right-0 top-full mt-0.5 bg-white border border-neutral-200 rounded-lg shadow-lg max-h-48 overflow-y-auto text-xs">
+                              {filtProd.slice(0, 12).map(p => (
+                                <li key={p.id}>
+                                  <button type="button" onMouseDown={() => selectProduct(p)}
+                                    className="w-full text-left px-3 py-1.5 hover:bg-primary-50 transition-colors font-medium text-neutral-800">
+                                    {p.name}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                        {/* Colour */}
+                        <div className="col-span-3 relative">
+                          <input
+                            value={row.color}
+                            onChange={e => { updateManualItem(i, 'color', e.target.value); setDrop('color', true); }}
+                            onFocus={() => setDrop('color', true)}
+                            onBlur={() => setTimeout(() => setDrop('color', false), 150)}
+                            placeholder={colors.length ? 'Select colour…' : 'Colour'}
+                            className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600"
+                          />
+                          {colorOpen && filtColor.length > 0 && (
+                            <ul className="absolute z-[200] left-0 right-0 top-full mt-0.5 bg-white border border-neutral-200 rounded-lg shadow-lg max-h-48 overflow-y-auto text-xs">
+                              {filtColor.map(c => {
+                                const v = variants.find(x => x.color === c);
+                                return (
+                                  <li key={c}>
+                                    <button type="button" onMouseDown={() => selectColor(c)}
+                                      className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-primary-50 transition-colors">
+                                      <span className="font-medium text-neutral-800">{c}</span>
+                                      {v && <span className="text-neutral-400">Ksh {v.price}</span>}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                        {/* Qty */}
+                        <div className="col-span-1">
+                          <input type="number" min="0" step="any" value={row.quantity}
+                            onChange={e => updateManualItem(i, 'quantity', e.target.value)}
+                            placeholder="0"
+                            className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                        </div>
+                        {/* Price */}
+                        <div className="col-span-2">
+                          <input type="number" min="0" step="0.01" value={row.unit_price}
+                            onChange={e => updateManualItem(i, 'unit_price', e.target.value)}
+                            placeholder="0.00"
+                            className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
+                        </div>
+                        {/* Remove */}
+                        <div className="col-span-1 flex justify-center pt-1">
+                          <button onClick={() => removeManualItem(i)} className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      {/* Colour */}
-                      <div className="col-span-2">
-                        <input value={row.color} onChange={e => updateManualItem(i, 'color', e.target.value)}
-                          placeholder="Colour"
-                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
-                      </div>
-                      {/* Size */}
-                      <div className="col-span-2">
-                        <input value={row.size} onChange={e => updateManualItem(i, 'size', e.target.value)}
-                          placeholder="Size"
-                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
-                      </div>
-                      {/* Qty */}
-                      <div className="col-span-1">
-                        <input type="number" min="0" step="any" value={row.quantity}
-                          onChange={e => updateManualItem(i, 'quantity', e.target.value)}
-                          placeholder="0"
-                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
-                      </div>
-                      {/* Price */}
-                      <div className="col-span-2">
-                        <input type="number" min="0" step="0.01" value={row.unit_price}
-                          onChange={e => updateManualItem(i, 'unit_price', e.target.value)}
-                          placeholder="0.00"
-                          className="w-full px-2 py-1.5 border border-neutral-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600" />
-                      </div>
-                      {/* Remove */}
-                      <div className="col-span-1 flex justify-center">
-                        <button onClick={() => removeManualItem(i)} className="p-1 rounded text-neutral-300 hover:text-danger-500 transition-colors">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 

@@ -19,7 +19,6 @@ export default function LoginView({ onLogin }) {
     setError('');
     try {
       const user = await login(username.trim(), password);
-      localStorage.setItem('pos_user', JSON.stringify(user));
       onLogin(user);
     } catch (err) {
       setError(err.response?.data?.error || 'Login failed. Check your credentials.');

@@ -1231,10 +1231,13 @@ export default function WarehouseView({ currentUser }) {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState('');
 
-  useEffect(() => { loadAll(); }, []);
+  useEffect(() => {
+    // Spinner only on initial mount
+    loadAll().finally(() => setLoading(false));
+  }, []);
 
+  // Silent refresh — no full-page spinner
   const loadAll = async () => {
-    setLoading(true);
     try {
       const [prods, lots, allLots, pieces, xfers] = await Promise.all([
         getProducts(),
@@ -1250,8 +1253,6 @@ export default function WarehouseView({ currentUser }) {
       setTransfers(xfers);
     } catch (err) {
       console.error('Failed to load warehouse data:', err);
-    } finally {
-      setLoading(false);
     }
   };
 

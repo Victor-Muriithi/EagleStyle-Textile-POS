@@ -495,11 +495,12 @@ export default function POSView({ currentUser }) {
                     {variantCount > 1 && (
                       <p className="text-xs text-neutral-400 mt-0.5">{variantCount} variants</p>
                     )}
-                    {!isMat && (
-                      <p className="text-sm font-bold text-primary-600 mt-2">
-                        {variantCount > 1 ? `from ${formatCurrency(Math.min(...variants.map(v => v.price)))}` : formatCurrency(firstPrice)}
-                      </p>
-                    )}
+                    <p className="text-sm font-bold text-primary-600 mt-2">
+                      {isMat
+                        ? (variants.length > 0 ? `${formatCurrency(variants[0].price)}/m` : '—')
+                        : (variantCount > 1 ? `from ${formatCurrency(Math.min(...variants.map(v => v.price)))}` : formatCurrency(firstPrice))
+                      }
+                    </p>
                     <p className="text-xs text-neutral-400 mt-0.5">
                       {isMat ? 'Material' : `${totalStock} ${p.unit || 'pcs'}`}
                     </p>

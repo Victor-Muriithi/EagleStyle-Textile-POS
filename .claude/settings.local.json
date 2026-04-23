@@ -60,7 +60,9 @@
       "Bash(kill %1)",
       "Bash(timeout 4 node \"D:/Code/EagleStyle-Textile-POS/backend/server.bundle.cjs\")",
       "Bash(timeout 4 node \"D:/Code/EagleStyle-Textile-POS/release/win-unpacked/resources/app.asar.unpacked/backend/server.bundle.cjs\")",
-      "Bash(timeout 5 node \"D:/Code/EagleStyle-Textile-POS/release/win-unpacked/resources/app.asar.unpacked/backend/server.bundle.cjs\")"
+      "Bash(timeout 5 node \"D:/Code/EagleStyle-Textile-POS/release/win-unpacked/resources/app.asar.unpacked/backend/server.bundle.cjs\")",
+      "Bash(git rm *)",
+      "Bash(git check-ignore *)"
     ]
   }
 }

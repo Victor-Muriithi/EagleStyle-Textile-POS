@@ -160,8 +160,8 @@ export default function InventoryView({ currentUser }) {
           await removeVariantStock(adjVariant.id, Number(adjQty), adjReason || 'Damage/Loss', currentUser?.username || 'admin');
         }
       }
-      await loadProducts();
       setShowAdjModal(false);
+      loadProducts();
     } catch (e) {
       setAdjError(e.response?.data?.error || 'Failed to adjust stock');
     } finally { setAdjSaving(false); }
@@ -283,9 +283,9 @@ export default function InventoryView({ currentUser }) {
         await addVariantStock(variant.id, Number(saQty), saNotes || 'Stock In', 'admin', saDate);
       }
 
-      // Refresh activity log + products
-      await loadProducts();
-      await loadMovements();
+      // Refresh activity log + products (silent, no spinner)
+      loadProducts();
+      loadMovements();
       // Reset form (keep date and product for quick multi-entry)
       setSaColor(''); setSaSize(''); setSaQty(''); setSaKg(''); setSaNotes('');
       setSaRolls([{ kg: '', meters: '' }]);
@@ -294,14 +294,16 @@ export default function InventoryView({ currentUser }) {
     } finally { setSaSaving(false); }
   };
 
-  useEffect(() => { loadProducts(); }, []);
+  useEffect(() => {
+    // Show spinner only on initial mount
+    loadProducts().finally(() => setLoading(false));
+  }, []);
   useEffect(() => { if (activeTab === 'activity') loadMovements(); }, [activeTab]);
 
+  // Silent refresh — never touches the loading spinner so the page doesn't flash
   const loadProducts = async () => {
-    setLoading(true);
     try { setProducts(await getProducts()); }
     catch (e) { console.error(e); }
-    finally { setLoading(false); }
   };
 
   const loadMovements = async () => {
@@ -321,16 +323,20 @@ export default function InventoryView({ currentUser }) {
       if (!product) {
         product = await createProduct({ name: aiName.trim(), unit: aiIsMaterial ? 'm' : aiUnit, is_material: aiIsMaterial ? 1 : 0 });
       }
-      // Create variant (stock=0 for materials; tracked via lots)
-      await createVariant({
+      // Create variant — always with stock=0; use add-stock to set initial qty so it appears in Stock Activity
+      const newVariant = await createVariant({
         product_id: product.id,
         color: aiColor.trim(),
         color_code: aiColorCode.trim() || undefined,
         size: aiSize.trim(),
         price: Number(aiPrice),
-        stock_quantity: aiIsMaterial ? 0 : (Number(aiStock) || 0),
+        stock_quantity: 0,
         unit: aiIsMaterial ? 'm' : aiUnit,
       });
+      // Log initial piece-good stock as a stock addition
+      if (!aiIsMaterial && Number(aiStock) > 0 && newVariant?.id) {
+        await addVariantStock(newVariant.id, Number(aiStock), 'Initial stock', currentUser?.username || 'admin');
+      }
       // For materials: create a lot for each roll with meters > 0
       if (aiIsMaterial) {
         const validRolls = aiRolls.filter(r => Number(r.meters) > 0);
@@ -345,9 +351,9 @@ export default function InventoryView({ currentUser }) {
           });
         }
       }
-      await loadProducts();
       setShowAddItem(false);
       resetAddItem();
+      loadProducts();
     } catch (e) {
       setAiError(e.response?.data?.error || 'Failed to add item');
     } finally { setAiSaving(false); }
@@ -383,14 +389,14 @@ export default function InventoryView({ currentUser }) {
           if (roll.kg && Number(roll.kg) > 0) payload.kg_weight = Number(roll.kg);
           await createMaterialLot(payload);
         }
-        await loadProducts();
+        setShowAddStock(false);
+        setAsProduct(null); resetAsRolls(); setAsError('');
+        loadProducts();
         getMaterialLots({ product_id: asProduct.id, status: 'active' }).then(lots => {
           const colorTotals = {};
           for (const lot of lots) colorTotals[lot.color] = (colorTotals[lot.color] || 0) + lot.remaining_meters;
           setMaterialLotsCache(prev => ({ ...prev, [asProduct.id]: colorTotals }));
         }).catch(() => {});
-        setShowAddStock(false);
-        setAsProduct(null); resetAsRolls(); setAsError('');
       } catch (e) {
         setAsError(e.response?.data?.error || 'Failed to add rolls');
       } finally { setAsSaving(false); }
@@ -400,9 +406,9 @@ export default function InventoryView({ currentUser }) {
       setAsSaving(true); setAsError('');
       try {
         await addVariantStock(asVariant.id, Number(asQty), asReason, currentUser?.username || 'admin');
-        await loadProducts();
         setShowAddStock(false);
         setAsProduct(null); setAsVariant(null); setAsQty(''); setAsReason('Purchase');
+        loadProducts();
       } catch (e) {
         setAsError(e.response?.data?.error || 'Failed to add stock');
       } finally { setAsSaving(false); }
@@ -429,8 +435,8 @@ export default function InventoryView({ currentUser }) {
         size: evSize,
         price: Number(evPrice),
       });
-      await loadProducts();
       setEditVariant(null);
+      loadProducts();
     } catch (e) {
       setEvError(e.response?.data?.error || 'Failed to save');
     } finally { setEvSaving(false); }
@@ -445,7 +451,7 @@ export default function InventoryView({ currentUser }) {
       } else {
         await deleteVariant(deleteConfirm.item.id);
       }
-      await loadProducts();
+      loadProducts();
     } catch (e) { console.error(e); }
     setDeleteConfirm(null);
   };
@@ -665,6 +671,13 @@ export default function InventoryView({ currentUser }) {
                                                   title="Edit variant"
                                                 >
                                                   <Edit2 className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                  onClick={() => setDeleteConfirm({ type: 'variant', item: v })}
+                                                  className="p-1 rounded-lg text-neutral-300 hover:text-danger-500 hover:bg-danger-500/10 transition-all"
+                                                  title="Delete variant"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
                                                 </button>
                                               </div>
                                             </td>

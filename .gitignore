@@ -49,4 +49,5 @@ Desktop.ini
 # AI Agent files
 .claude/
 nul
-111
+# Generated build artifacts
+backend/server.bundle.cjs

@@ -257,4 +257,20 @@ router.patch('/:id', async (req, res) => {
   }
 });
 
+// DELETE /api/transactions/:id — hard delete a transaction and its line items
+router.delete('/:id', async (req, res) => {
+  try {
+    const db = await getDb();
+    const txn = queryOne(db, 'SELECT * FROM transactions WHERE id = ?', [Number(req.params.id)]);
+    if (!txn) return res.status(404).json({ error: 'Transaction not found' });
+    db.run('DELETE FROM transaction_items WHERE transaction_id = ?', [Number(req.params.id)]);
+    db.run('DELETE FROM transactions WHERE id = ?', [Number(req.params.id)]);
+    saveDb();
+    res.json({ message: 'Transaction deleted' });
+  } catch (error) {
+    console.error('Error deleting transaction:', error);
+    res.status(500).json({ error: 'Failed to delete transaction' });
+  }
+});
+
 export default router;

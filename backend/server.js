@@ -50,8 +50,12 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// Serve static files in production
-const distPath = path.join(__dirname, '..', 'dist');
+// Serve static files in production.
+// In packaged Electron app RESOURCES_PATH is injected; dist/ lives inside app.asar
+// which Electron's ASAR patching makes readable via a plain path join.
+const distPath = process.env.RESOURCES_PATH
+  ? path.join(process.env.RESOURCES_PATH, 'app.asar', 'dist')
+  : path.join(__dirname, '..', 'dist');
 app.use(express.static(distPath));
 app.get('*', (req, res) => {
   res.sendFile(path.join(distPath, 'index.html'));

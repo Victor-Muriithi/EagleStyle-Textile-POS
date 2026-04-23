@@ -26,17 +26,8 @@ const viewTitles = {
   settings: 'Settings',
 };
 
-function getStoredUser() {
-  try {
-    const raw = localStorage.getItem('pos_user');
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
 export default function App() {
-  const [currentUser, setCurrentUser] = useState(getStoredUser);
+  const [currentUser, setCurrentUser] = useState(null);
   const [activeView, setActiveView]   = useState('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [serverReady, setServerReady] = useState(false);
@@ -61,7 +52,7 @@ export default function App() {
   }, []);
 
   const handleLogout = useCallback(() => {
-    localStorage.removeItem('pos_user');
+    localStorage.removeItem('pos_user'); // clear any legacy stored session
     setCurrentUser(null);
     setActiveView('dashboard');
   }, []);

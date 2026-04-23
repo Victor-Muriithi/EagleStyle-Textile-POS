@@ -55,6 +55,9 @@ async function startBackend() {
   // electron-builder sets PORTABLE_EXECUTABLE_DIR for portable targets;
   // fall back to userData so dev / installer builds still work.
   const dataDir = process.env.PORTABLE_EXECUTABLE_DIR || app.getPath('userData');
+  // Guarantee the directory exists before the backend process tries to write the DB.
+  // app.getPath('userData') is not always pre-created on a fresh NSIS install.
+  fs.mkdirSync(dataDir, { recursive: true });
   const dbPath  = path.join(dataDir, 'textile-pos.db');
   settingsPath  = path.join(dataDir, 'settings.json');
 
